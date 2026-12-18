@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/domain.schema.json",
+  "title": "チャンネルの分野（pack.json の domain 節。決定 P253）",
+  "description": "分野の名前・分野の語・動画の型（再生数の分析のカテゴリ）とタイトルからの推定語・参考探しの検索語・小ネタの出典・使うマイクラの機能。チャンネルごとに 1 つなので素材パックの pack.json に置く。domain の無いパックは今までのよもぎの値（マイクラの分野、型は trivia・server、マイクラの機能はすべて使う）で動く",
+  "type": "object",
+  "required": ["version", "name", "words", "kinds"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "description": "分野の名前（食べ物の雑学など）。参考ショートの判定プロンプトに「<name>の縦型ショート動画の中での相対」として入り、分析の「分野の外」の言い方にも使う", "type": "string", "minLength": 1 },
+    "note": { "type": "string" },
+    "words": {
+      "description": "分野の語。参考探しの足切り（タイトルか概要欄にどれも無い候補は「分野の外」で落とす）と、タイトルからの型の推定（fallback_kind）に使う。大文字小文字は区別しない部分一致",
+      "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }
+    },
+    "kinds": {
+      "description": "動画の型（再生数の分析のカテゴリ）。キーは型の名前（英小文字・数字）で、記録（分類.json・analytics.json など）にそのまま残る。書いた順にタイトルの語を当てる。同じ型の動画どうしだけを比べる",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "trivia"],
+        "properties": {
+          "label": { "description": "型の表示名（小ネタ付き・告知単体など）", "type": "string", "minLength": 1 },
+          "short": { "description": "数えるときの短い名前（「手元の<short> 3」）。無ければ label", "type": "string", "minLength": 1 },
+          "trivia": { "description": "小ネタの区間がある型か。true の型だけ小ネタの決まりを直す対象になり、trivia の欄のあるフォーマットの型の既定になる（最初の true の型）。false の最初の型は trivia の欄の無いフォーマットの既定", "type": "boolean" },
+          "title_words": { "description": "タイトルにあればこの型と推定する語（部分一致）", "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "short_sec": { "description": "この秒数より短い動画は、タイトルの語が合っても別系統の「<型>_short」にする（よもぎの小ネタ付きは 40）", "type": "integer", "minimum": 1 },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "fallback_kind": { "description": "型の語が無く、分野の語（words）があるタイトルの型。無ければ「分野の外」", "type": "string" },
+    "other_words": { "description": "タイトルにあれば別系統（比べない）にする語。型の語より先に見る", "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "search": {
+      "description": "参考探しの検索語とハッシュタグ。作業フォルダの references/search.json があればそちらが先",
+      "type": "object",
+      "properties": {
+        "queries": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "hashtags": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
+    },
+    "sources": { "description": "小ネタの事実を確かめる出典の案内（ryousan スキルが読む）", "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "minecraft": {
+      "description": "使うマイクラの機能。edition = 小ネタの新しさの「版の違い」（統合版・Java 版）、wiki_image = minecraft.wiki の画像（src.wiki_image）、mc_sounds = ゲームの効果音（${MC_SOUNDS}）。書かなければどれも使わない",
+      "type": "array", "uniqueItems": true, "items": { "enum": ["edition", "wiki_image", "mc_sounds"] }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/brand.schema.json",
+  "title": "チャンネルのブランド（pack.json の brand 節。決定 P258）",
+  "description": "チャンネルの名前・決まりの自己修正で入れない言い方（方針）・台本の事実の確かめ方。チャンネルごとに 1 つなので、チャンネルのパック（フォーマットのパック、または formats_of でそれを名指ししたパック）の pack.json に置く。brand・domain・formats_of のどれも無いパックは今までの値（engine/src/legacy_brand.json）で動く",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "description": "チャンネル（ブランド）の名前。再生数の分析で、分野の語に当たらない動画を「<name>以外」と数える。無ければ「分野（<domain.name>）の外」", "type": "string", "minLength": 1 },
+    "note": { "type": "string" },
+    "policy": {
+      "description": "決まりの自己修正（python -m src.analytics）が入れない言い方。変更の本文が pattern（正規表現）に当たると、reason を添えて入れない。analytics.forbidden と同じ働きで、どちらも効く",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pattern", "reason"],
+        "properties": {
+          "pattern": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "facts": {
+      "description": "台本に書く事実（告知の中身の機能・数・条件など）をどこで確かめるか。スキルが python -m src.brand show の出力を読んで従う。無ければパックの資料と利用者の言葉で確かめたものだけを書く",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "additionalProperties": false
+}

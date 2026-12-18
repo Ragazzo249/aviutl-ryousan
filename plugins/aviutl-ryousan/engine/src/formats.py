@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import aup2, config
-from .errors import RyousanError
 
 FORMATS_DIR = "formats"
 DRAFTS_DIR = "drafts"
@@ -22,8 +21,8 @@ VAR = re.compile(r"\$\{([A-Z_]+)\}")
 VARS = ("PACK", "WORKSPACE")
 
 
-class FormatError(RyousanError):
-    pass
+class FormatError(config.ConfigError):
+    """設定のエラーの一種（YMM4 版から写した分析・投稿は、フォーマットが無いときを ConfigError で受けて先へ進む）。"""
 
 
 @dataclass
@@ -101,6 +100,34 @@ def find(name: str, draft: bool | None = None) -> Format:
     if len(hit) > 1:
         raise FormatError(f"フォーマット {name!r} が複数あります（{'・'.join(f.where() for f in hit)}）")
     return hit[0]
+
+
+# --- YMM4 版の config の探し方と同じ形（写したモジュールが使う） ---
+
+def find_format(name: str) -> tuple[Path, config.Pack | None]:
+    f = find(name)
+    return f.path, f.pack
+
+
+def format_candidates() -> list[tuple[Path, config.Pack | None]]:
+    return [(f.path, f.pack) for f in all_formats()]
+
+
+def format_name(p: Path) -> str:
+    return p.name[:-len(SUFFIX)] if p.name.endswith(SUFFIX) else p.stem
+
+
+def pack_of_format(fmt: dict, pack: config.Pack | None) -> config.Pack:
+    """パックのフォーマットはそのパック、作業フォルダのフォーマットは pack で名指ししたパックか、パックが 1 つならそれ。"""
+    if pack is not None:
+        return pack
+    if fmt.get("pack"):
+        return config.pack_named(fmt["pack"])
+    ps = config.packs()
+    if len(ps) == 1:
+        return ps[0]
+    raise config.ConfigError(f"フォーマット {fmt.get('name')!r} のパックが決まりません（パックが {len(ps)} 個ある）。"
+                             f"フォーマットに \"pack\": \"<パック名>\" を書き足してください")
 
 
 def expand(value: str, pack: config.Pack | None) -> str:

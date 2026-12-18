@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -279,6 +280,58 @@ def check_upload() -> list[dict]:
     return out
 
 
+def check_analytics(now: dt.datetime | None = None) -> list[dict]:
+    """再生数の記録のタスク（setup の「再生数の記録」）と、YouTube Analytics API の許可（YMM4 版 P92・P99）。ネットには出ない。"""
+    from . import analytics
+    now = now or dt.datetime.now().astimezone()
+    try:
+        st = analytics.read_json(analytics.root() / analytics.STATE, {})
+    except config.ConfigError:
+        return []
+    except RyousanError as e:
+        return [item("analytics.task", "再生数の記録（毎日）", "warn", str(e), "作業フォルダの analytics/state.json を消すと作り直します")]
+    raw = os.environ.get(youtube.DATA_ENV, "")
+    cfg = None
+    if raw.strip() and "${" not in raw:
+        try:
+            cfg = json.loads((Path(raw) / "analytics_task.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = None
+    times = [t for t in (analytics.parse_time(v) for v in (st.get("last_snapshot") or {}).values()) if t]
+    last = max(times) if times else None
+    seen = f"最後の記録 {last.strftime('%Y-%m-%d %H:%M')}" if last else "記録はまだ無い"
+    name = "再生数の記録（毎日）"
+    if not cfg:
+        out = [item("analytics.task", name, "warn", f"毎日の記録のタスクが登録されていない（{seen}）",
+                    "setup の「再生数の記録」で登録すると、毎日 1 回ショートの再生数を記録します（Claude は呼ばない）。"
+                    "無いと、量産やタイトル案を流した日にしか記録されず、投稿 7 日後の再生数がそろいにくい")]
+    elif last is None or (now - last).total_seconds() > 36 * 3600:
+        out = [item("analytics.task", name, "warn", f"登録済み（毎日 {cfg.get('time')}）・{seen}",
+                    "1 日半より前から記録が増えていない。setup の「再生数の記録」でタスクの状態と作業フォルダの analytics/snapshot.log を確かめてください")]
+    else:
+        out = [item("analytics.task", name, "ok", f"登録済み（毎日 {cfg.get('time')}）・{seen}")]
+    try:
+        chs = youtube.tokens()
+    except (config.ConfigError, RyousanError):
+        chs = []
+    if chs:
+        api = st.get("analytics_api") or {}
+        lacking = [youtube.label(c) for c in chs if not youtube.has_scope(c, youtube.ANALYTICS_SCOPE)]
+        disabled = [k for k, v in api.items() if v.get("status") == "disabled"]
+        if lacking or disabled:
+            what = (f"認証に YouTube Analytics の許可が無い: {'、'.join(lacking)}" if lacking else
+                    f"YouTube Analytics API が Google Cloud で有効になっていない（{'、'.join(disabled)}）")
+            out.append(item("analytics.api", "YouTube Analytics API（任意）", "warn",
+                            what + "。再生数の分析は yt-dlp と Data API だけで動く（過去の動画の 7 日後はさかのぼれない）",
+                            youtube.ANALYTICS_GUIDE))
+        else:
+            out.append(item("analytics.api", "YouTube Analytics API（任意）", "ok",
+                            "許可あり" + ("・使えた" if any(v.get("status") == "ok" for v in api.values()) else "（まだ使っていない）")))
+    return out
+
+
+
+
 def check_ytdlp() -> dict:
     name = "yt-dlp（任意。タイトル案で使う）"
     try:
@@ -304,7 +357,7 @@ def run() -> list[Row]:
     y = check_ytdlp()
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
     if ws is not None:
-        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_upload()]
+        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_upload() + check_analytics()]
     return rows
 
 
