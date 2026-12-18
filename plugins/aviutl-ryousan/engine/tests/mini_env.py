@@ -105,6 +105,20 @@ class Env:
     def set_assets(self, f) -> None:
         write_assets(self.pack, [f(dict(a)) for a in ASSETS])
 
+    def add_format(self, name: str = "mini", **extra) -> Path:
+        """minipack に親 mini.aup2 のフォーマットを登録する（台詞は「いち」「に」の 2 行）。"""
+        f = self.pack / "formats" / f"{name}.format.json"
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps({"version": 1, "name": name, "title": "ミニ", "parent": "../parent/mini.aup2", "scene": "本編",
+                                 "lines": [{"id": f"L{i + 1:02d}", "index": i, "character": "れいむ", "part": "",
+                                            "parent_text": t, "parent_reading": "", "fixed": False}
+                                           for i, t in enumerate(("いち", "に"))], **extra}, ensure_ascii=False),
+                     encoding="utf-8")
+        pk = json.loads((self.pack / "pack.json").read_text(encoding="utf-8"))
+        pk["formats"] = sorted(set(pk.get("formats") or []) | {f"formats/{name}.format.json"})
+        (self.pack / "pack.json").write_text(json.dumps(pk, ensure_ascii=False), encoding="utf-8")
+        return f
+
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):

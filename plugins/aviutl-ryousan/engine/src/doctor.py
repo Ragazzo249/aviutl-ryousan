@@ -90,7 +90,38 @@ def check_packs(pk: Path | None) -> list[Row]:
         return [Row("素材パック", WARN, f"pack.json を持つフォルダが無い: {pk}",
                     "パックを受け取って、このフォルダの直下に置く")]
     names = ", ".join(pk.name for pk in found)
-    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")]
+    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")] + check_channels(found)
+
+
+def check_channels(found: list[config.Pack]) -> list[Row]:
+    """チャンネルのパックごとの、分野・ブランド・聞き取りの答え・告知の中身と、聞き取りが済んでいるか（決定 P25）。"""
+    from . import brand, domain, profile, promo
+    try:
+        chs = config.channel_packs(found)
+    except RyousanError as e:
+        return [Row("チャンネルの設定", NG, str(e), "pack.json の formats_of を直す")]
+    rows = []
+    for ch in chs:
+        name = f"チャンネルの設定（{ch.name}）"
+        probs = []
+        try:
+            domain.of_pack(ch)
+        except RyousanError as e:
+            probs.append(str(e))
+        try:
+            probs += promo.check_pack(ch).get("errors") or []
+        except RyousanError as e:
+            probs.append(str(e))
+        probs += brand.check(ch, found) + profile.check(ch, found)
+        if probs:
+            rows.append(Row(name, NG, " / ".join(dict.fromkeys(probs)), "channel スキルで聞き取りをやり直す（パックは手で直さない）"))
+        elif brand.is_legacy(ch):
+            rows.append(Row(name, OK, "brand・domain・formats_of の無いパック（聞き取りは要らない）"))
+        elif (raw := profile.of_pack(ch)) is None:
+            rows.append(Row(name, WARN, "聞き取りがまだ（量産とタイトル案が始まらない）", "channel スキルで「聞き取りをして」"))
+        else:
+            rows.append(Row(name, OK, f"聞き取り済み（{raw['interviewed']}、目的 {raw['purpose']}）"))
+    return rows
 
 
 def check_aviutl() -> list[Row]:

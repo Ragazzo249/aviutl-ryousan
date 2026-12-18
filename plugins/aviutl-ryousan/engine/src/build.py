@@ -12,6 +12,9 @@
   }
 lines は親の台詞（声）と同じ数・同じ順。字幕が 2 つ以上ある行は "captions": ["…", "…"] で書く。
 フォーマットで固定（fixed）の行は、null か {} にすると親の文のまま使う（違う文を書くと止める）。
+
+チャンネルのパックに聞き取りの答え（profile）があれば、声を作る前に台本の主張の記録（<台本>.claims.json）を確かめる
+（src.claims。直すことがあれば終了コード 1、出どころの無い事実があれば 2 で、何も書かない）。
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import aup2, config, formats, parent as parent_mod, timewarp
+from . import aup2, claims, config, formats, parent as parent_mod, timewarp
 from .errors import RyousanError
 from .voice import Voice, voices as resolve_voices
 from .voice.synth import line_wav
@@ -45,6 +48,7 @@ class Result:
     mp4: Path
     rows: list[dict]
     notes: list[str]
+    claims: dict | None
     old_frames: int
     new_frames: int
     fps: float
@@ -168,6 +172,10 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     for i, e in enumerate(entries):
         if not isinstance(e, dict) or not isinstance(e.get("text"), str):
             raise BuildError(f"台本の {i + 1} 行目に text（字幕の文）がありません")
+    checked = None
+    if fmt:
+        rep = claims.enforce(claims.examine(script_path.resolve(), claims.said_lines(fmt, entries), claims.home_of_format(fmt)))
+        checked = rep.record() if rep else None
 
     ws = config.workspace_dir()
     vs: dict[str, Voice] = resolve_voices(config.packs(), config.local_voices(ws))
@@ -220,18 +228,19 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     if isinstance(limit, (int, float)) and new_frames / p.fps > limit:
         notes.append(f"長さが {new_frames / p.fps:.1f} 秒で、フォーマット {fmt.name} の上限 {limit:g} 秒を超えています。台詞を短くしてください")
     _work_record(name, out, parent_path, script_path, fmt.name if fmt else script.get("format"), new_frames,
-                 script.get("kind"))
-    return Result(out, mp4, rows, notes, old_end + 1, new_frames, p.fps)
+                 script.get("kind"), checked)
+    return Result(out, mp4, rows, notes, checked, old_end + 1, new_frames, p.fps)
 
 
-def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt, length: int, kind) -> None:
+def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt, length: int, kind,
+                 checked: dict | None = None) -> None:
     """作業の記録（_out/<名前>/<名前>.build.json）。書き出しの記録の made_by と、投稿のフォーマットの名前が引く（決定 P19）。"""
     from .export_log import MAKERS
     p = config.out_dir() / name / f"{name}.{MAKERS[0]}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     rec = {"out": str(out.resolve()), "parent": str(parent_path), "script": str(script_path.resolve()),
            "format": fmt if isinstance(fmt, str) and fmt.strip() else None, "length": length,
-           "kind": kind if isinstance(kind, str) and kind.strip() else None}
+           "kind": kind if isinstance(kind, str) and kind.strip() else None, "claims": checked}
     p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -242,6 +251,7 @@ def render(r: Result) -> str:
         out.append(f"| {x['line']} | {x['character']} | {t} | {x['seconds']:.2f} | {x['old_frames']} | {x['new_frames']} |")
     out.append(f"\n書いた: {r.out}")
     out.append(f"長さ: {r.old_frames / r.fps:.2f} 秒 → {r.new_frames / r.fps:.2f} 秒（{r.new_frames} フレーム）")
+    out += [x.strip() for x in claims.describe_record(r.claims)]
     out += [f"注意: {n}" for n in r.notes]
     return "\n".join(out)
 
@@ -256,11 +266,14 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         r = build(Path(a.script), Path(a.out) if a.out else None)
+    except claims.ClaimsPending as e:
+        print("\n".join(claims.report_lines(e.report, Path(a.script).resolve())))
+        return 2
     except RyousanError as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 1
     if a.json:
-        print(json.dumps({"out": str(r.out), "mp4": str(r.mp4), "rows": r.rows, "notes": r.notes,
+        print(json.dumps({"out": str(r.out), "mp4": str(r.mp4), "rows": r.rows, "notes": r.notes, "claims": r.claims,
                           "seconds": r.new_frames / r.fps}, ensure_ascii=False, indent=2))
     else:
         print(render(r))
