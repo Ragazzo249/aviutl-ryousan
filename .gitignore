@@ -1,0 +1,28 @@
+# 素材・書き出し・親はリポジトリに入れない（素材パックで別に配る）
+_out/
+*.aup2
+*.ymmp
+*.mp4
+*.mp3
+*.wav
+*.ogg
+*.png
+*.jpg
+*.webp
+# テストの合成データ（素材を持たない小さな親）は入れる
+!plugins/aviutl-ryousan/engine/tests/data/**/*.aup2
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# 手元の設定
+config.json
+
+# YouTube の OAuth の秘密
+client_secret*.json
+token.json
+tokens/
