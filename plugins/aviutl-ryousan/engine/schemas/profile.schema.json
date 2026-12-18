@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/profile.schema.json",
+  "title": "チャンネルの聞き取りの答え（pack.json の profile 節。決定 P274）",
+  "description": "チャンネルごとに最初の 1 回だけ聞き取りをして書く、目的・見る人・核・事実の出どころ・食い違いの裁定・映さないもの・告知の枠の無いフォーマット（docs/段B-B3.5-聞き取り.md 4 章）。チャンネルごとに 1 つなので、チャンネルのパック（フォーマットのパック、または formats_of でそれを名指ししたパック）の pack.json に置く。聞き取りの途中の答えはパックに書かない（作業フォルダの interview/<パック名>/draft.json）。brand・domain・formats_of のどれも無いパックは、profile が無くても今までどおり動く",
+  "type": "object",
+  "required": ["version", "interviewed", "purpose", "sources", "never_show"],
+  "properties": {
+    "version": { "const": 1 },
+    "interviewed": { "description": "聞き取りを終えた日。これがあれば、量産・タイトル案の冒頭で聞き取りの質問をしない", "$ref": "#/$defs/date" },
+    "note": { "type": "string" },
+    "purpose": { "description": "チャンネルの既定の目的", "$ref": "#/$defs/purpose" },
+    "purpose_note": { "description": "目的が other のとき、何のために出すかを言葉で（other の分析の指標は knowledge と同じに扱う）", "type": "string", "pattern": "\\S" },
+    "kind_purposes": {
+      "description": "動画の型（domain.kinds の名前。domain の無いパックは trivia・server）ごとに目的が違うときだけ書く。分析は同じ型どうしでしか比べないので、目的は型に付ける",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+      "additionalProperties": { "$ref": "#/$defs/purpose" }
+    },
+    "audience": {
+      "description": "見る人。outside = まだ知らない外の人（既定）、inside = 今の参加者・登録者",
+      "type": "object",
+      "required": ["who"],
+      "properties": {
+        "who": { "enum": ["outside", "inside"] },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "core": {
+      "description": "宣伝（promote）のときだけ: 見る人・遊ぶ人が毎日くり返すこと（何をして → 何を得て → それを何に使うか）を 1〜2 行と、ほかとの違い。長い説明は方針の文書（policies）に書く",
+      "type": "object",
+      "required": ["loop"],
+      "properties": {
+        "loop": { "type": "string", "pattern": "\\S" },
+        "difference": { "type": "string", "pattern": "\\S" }
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "description": "台本の事実を確かめる先。kind: url = 公式サイト・Wiki（at に URL）／files = 資料のフォルダ・ファイル（at にパスの変数で。絶対パスは書かない）／mcp = 読み取りのツール（at にサーバーの名前、tools に使ってよい読み取りのツール。書き込みのツールは書かない）／user = 利用者の言葉。rank は食い違ったときに先に信じる順（小さいほうが先）",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "covers"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "kind": { "enum": ["url", "files", "mcp", "user"] },
+          "at": { "type": "string", "minLength": 1 },
+          "tools": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+          "covers": { "description": "この出どころで確かめられること", "type": "string", "pattern": "\\S" },
+          "rank": { "type": "integer", "minimum": 1 },
+          "checked": { "description": "出どころを確かめた日", "$ref": "#/$defs/date" },
+          "note": { "type": "string" }
+        },
+        "allOf": [
+          { "if": { "properties": { "kind": { "const": "url" } } },
+            "then": { "required": ["at"], "properties": { "at": { "pattern": "^https?://" } } } },
+          { "if": { "properties": { "kind": { "const": "files" } } }, "then": { "required": ["at"] } },
+          { "if": { "properties": { "kind": { "const": "mcp" } } }, "then": { "required": ["at", "tools"] } },
+          { "if": { "properties": { "kind": { "const": "user" } } }, "then": { "not": { "required": ["at"] } } }
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rulings": {
+      "description": "出どころどうしが食い違ったとき、どちらを言うか（say）。say が null ならその論点は台詞にしない。keys は、その論点を言うと必ず出る言葉の組（組ごとにどれか 1 つ）",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "question", "say"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "question": { "type": "string", "pattern": "\\S" },
+          "keys": {
+            "type": "array",
+            "items": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+          },
+          "values": {
+            "description": "出どころごとの値（選ばなかった値も残す）",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["source", "value"],
+              "properties": {
+                "source": { "description": "sources の id", "type": "string", "minLength": 1 },
+                "value": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "say": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+          "by": { "type": "string", "minLength": 1 },
+          "date": { "$ref": "#/$defs/date" },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "never_show": {
+      "description": "映してはいけないものの種類。素材ごと・区間ごとの印は contents.json に書く。personal_info（個人が分かる情報）と private_info（非公開の情報）の行は、聞かなくても必ず入れる",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["what", "reason"],
+        "properties": {
+          "what": { "type": "string", "pattern": "\\S" },
+          "reason": { "$ref": "contents.schema.json#/$defs/reason" },
+          "where": { "description": "どこに出るか（サイドバー・チャット・名札など）", "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "formats_without_promo": {
+      "description": "告知の枠が無いと利用者が確かめたフォーマットの名前。formats_of で名指ししたパックのフォーマットを、当て方（<名前>.fill.json）に promo が無くても止めずに使う（決定 P272 の止める側を、このフォーマットだけ通す）",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "purpose": {
+      "description": "promote = 宣伝／knowledge = 知識・雑学／explain = 解説・入門／learn = 学習／notice = 内向けのお知らせ／other = どれでもない（purpose_note に言葉で）",
+      "enum": ["promote", "knowledge", "explain", "learn", "notice", "other"]
+    },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+  }
+}

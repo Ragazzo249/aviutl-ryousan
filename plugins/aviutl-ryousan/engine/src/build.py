@@ -219,17 +219,19 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     limit = fmt.data.get("max_sec") if fmt else None
     if isinstance(limit, (int, float)) and new_frames / p.fps > limit:
         notes.append(f"長さが {new_frames / p.fps:.1f} 秒で、フォーマット {fmt.name} の上限 {limit:g} 秒を超えています。台詞を短くしてください")
-    _work_record(name, out, parent_path, script_path, fmt.name if fmt else script.get("format"))
+    _work_record(name, out, parent_path, script_path, fmt.name if fmt else script.get("format"), new_frames,
+                 script.get("kind"))
     return Result(out, mp4, rows, notes, old_end + 1, new_frames, p.fps)
 
 
-def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt) -> None:
+def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt, length: int, kind) -> None:
     """作業の記録（_out/<名前>/<名前>.build.json）。書き出しの記録の made_by と、投稿のフォーマットの名前が引く（決定 P19）。"""
     from .export_log import MAKERS
     p = config.out_dir() / name / f"{name}.{MAKERS[0]}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     rec = {"out": str(out.resolve()), "parent": str(parent_path), "script": str(script_path.resolve()),
-           "format": fmt if isinstance(fmt, str) and fmt.strip() else None}
+           "format": fmt if isinstance(fmt, str) and fmt.strip() else None, "length": length,
+           "kind": kind if isinstance(kind, str) and kind.strip() else None}
     p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
