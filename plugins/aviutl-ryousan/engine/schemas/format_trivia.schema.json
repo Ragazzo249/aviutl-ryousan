@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/format_trivia.schema.json",
+  "title": "フォーマットの小ネタの区間",
+  "description": "フォーマットの小ネタ（雑学）の区間（*.format.json の trivia。YMM4 版 P54 と同じ形）。台本で題材と画像を差し替えられる。無いフォーマットでは台本の trivia・images はエラー",
+  "type": "object",
+  "required": [
+    "topics",
+    "images"
+  ],
+  "properties": {
+    "guide": {
+      "description": "小ネタの決まりの md（このファイルからの相対パス）。台本を書く前に読む",
+      "type": "string"
+    },
+    "image_dir": {
+      "description": "台本の images の file をファイル名だけで書いたときの置き場所（パスの変数で書く。既定 ${PACK}/assets/image/wiki。分野で wiki_image を使わないパックは ${PACK}/assets/image/trivia）",
+      "type": "string",
+      "minLength": 1
+    },
+    "topics": {
+      "description": "小ネタ 1 本ごとの行の組",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_\\-]+$"
+          },
+          "lines": {
+            "description": "この小ネタの行の id",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "images": {
+      "description": "替えてよい画像（親の画像ファイルのオブジェクトを frame・layer・ファイル名で指す。frame・layer は .aup2 の値で、どちらも 0 始まり。frame は始まりのフレーム。python -m src.trivia slots --format <名前> で一覧が出る）。位置と動きは親のまま、表示の大きさは親の画像の長い辺に合わせる",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "slot",
+          "topic",
+          "line",
+          "frame",
+          "layer",
+          "parent_file"
+        ],
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_\\-]+$"
+          },
+          "topic": {
+            "description": "topics の id",
+            "type": "string"
+          },
+          "line": {
+            "description": "画像が出始める行の id",
+            "type": "string"
+          },
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "layer": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parent_file": {
+            "description": "親の画像のファイル名",
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "description": "この枠に置く絵（題材のモブを大きく・展開のアイテムのアイコンなど）",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

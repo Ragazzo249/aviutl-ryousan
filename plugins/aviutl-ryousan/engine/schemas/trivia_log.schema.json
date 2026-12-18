@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/trivia_log.schema.json",
+  "title": "使った小ネタと、定番として外した事実の記録（素材パックの trivia_log.json。YMM4 版 P55・P109）",
+  "description": "量産で使った小ネタの題材と、定番として外した事実。ryousan は台本の題材（subject）が使った題材にあれば、台詞が外した事実の keys をすべて含めば書き出さない。パックは運営で共有するので、ほかの人の台本・親の題材とも重ならない",
+  "type": "object",
+  "required": ["version", "topics"],
+  "properties": {
+    "version": { "const": 1 },
+    "note": { "type": "string" },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["subject", "title", "source"],
+        "if": { "properties": { "source": { "const": "rejected" } } },
+        "then": { "required": ["keys", "reason"] },
+        "properties": {
+          "subject": { "description": "主役のモブ・ブロック・アイテムの Minecraft Wiki（英語版）のページ名（Goat・Dried_Kelp など）。照合は大文字小文字・空白・_ を区別しない", "type": "string", "minLength": 1 },
+          "title": { "description": "どんな小ネタか（1 行）。rejected では外した事実", "type": "string", "minLength": 1 },
+          "format": { "type": "string" },
+          "name": { "description": "使った動画の名前（ryousan の出力の名前、手作業の過去作の名前）", "type": "string" },
+          "date": { "type": "string" },
+          "source": { "description": "ryousan = 量産で記録した／parent = 親の題材／manual = プラグインの前の手作業の過去作／rejected = 定番として外した事実（ページは使える。事実の単位で止める）", "enum": ["ryousan", "parent", "manual", "rejected"] },
+          "images": { "description": "差し替えた画像のファイル名", "type": "array", "items": { "type": "string" } },
+          "known": { "description": "よく知られている部分（ryousan が台本から写す。YMM4 版 P107）", "type": "string" },
+          "novelty": { "description": "この動画で言う新しさ", "type": "string" },
+          "novelty_type": { "enum": ["number", "condition", "edition"] },
+          "why_not_classic": { "description": "なぜ定番でないか", "type": "string" },
+          "keys": { "description": "rejected の照合の言葉。組ごとに言い換えを並べ、すべての組の言葉のどれかが台詞・title・novelty に出たら同じ事実とみなす（ひらがなとカタカナ・空白・記号を区別しない）", "type": "array", "minItems": 1, "items": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } } },
+          "reason": { "description": "rejected の、なぜ定番か（誰に言われた・どこに載っているなど）", "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

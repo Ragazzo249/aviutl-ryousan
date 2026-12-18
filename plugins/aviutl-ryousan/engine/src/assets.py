@@ -1,7 +1,8 @@
-"""素材のパスの変数（${PACK}・${CHANNEL}・${WORKSPACE}）を展開する（YMM4 版の assets.py のうち、写したモジュールが使う分）。
+"""素材のパスの変数（${PACK}・${CHANNEL}・${WORKSPACE}・${MC_SOUNDS}）を展開する（YMM4 版の assets.py のうち、写したモジュールが使う分）。
 
 ${PACK} はフォーマットのパック、${CHANNEL} はそのパックのチャンネルのパック（config.channel_pack。formats_of で
-名指しした利用者のパック）、${WORKSPACE} は作業フォルダ。目録（assets.json）の読み書きは credits と format_register が持つ。
+名指しした利用者のパック）、${WORKSPACE} は作業フォルダ、${MC_SOUNDS} は取り出した Minecraft の効果音。
+目録（assets.json）の読み書きは credits と format_register が持つ。
 """
 from __future__ import annotations
 
@@ -30,7 +31,8 @@ def channel_dir_of(pack_dir: Path) -> Path:
 
 
 def context(pack_dir: Callable[[], Path]) -> Context:
-    return {"PACK": pack_dir, "WORKSPACE": config.workspace_dir, "CHANNEL": lambda: channel_dir_of(pack_dir())}
+    return {"PACK": pack_dir, "WORKSPACE": config.workspace_dir, "CHANNEL": lambda: channel_dir_of(pack_dir()),
+            "MC_SOUNDS": config.mc_sounds_dir}
 
 
 def has_var(s: str) -> bool:

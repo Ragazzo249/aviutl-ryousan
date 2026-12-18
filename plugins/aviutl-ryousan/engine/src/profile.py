@@ -142,10 +142,7 @@ def _format_problems(pack: config.Pack, names: list[str], ps: list[config.Pack])
             out.append(f"{where}: パック {owner.name} のフォーマットで、その動画のチャンネルの設定はパック {ch.name} から引くので、"
                        f"この印は効きません（{config.FORMATS_OF} に {owner.name} を書いたパックの profile に書いてください）")
             continue
-        try:
-            from . import topics  # 小ネタの題材（段 C6c）
-        except ImportError:
-            continue
+        from . import topics
         fill_path = topics.find_fill(name, p, required=False)
         try:
             fill = topics.load_fill(fill_path) if fill_path else None
