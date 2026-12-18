@@ -1,0 +1,207 @@
+import math
+import shutil
+import struct
+import unittest
+import wave
+import zlib
+from pathlib import Path
+
+from src import audio, aup2, export
+from src.mcp import McpError
+from tests.helpers import EnvCase
+
+HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+W, H, FPS = 32, 48, 30
+
+
+def sine_wav(path: Path, seconds: float, rate: int = 8000, amp: float = 0.5) -> None:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(amp * 32767 * math.sin(2 * math.pi * 440 * i / rate)))
+                               for i in range(int(seconds * rate))))
+
+
+def png(w: int, h: int, rgb=(200, 30, 30)) -> bytes:
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def scene_doc(objs: list[str], width=W, height=H) -> str:
+    head = ["[project]", "version=2011801", "file=C:\\x.aup2", "display.scene=1",
+            "[scene.0]", "scene=0", "name=Root", "video.rate=30", "video.scale=1",
+            "[scene.1]", "scene=1", "name=本編", f"video.width={width}", f"video.height={height}",
+            f"video.rate={FPS}", "video.scale=1", "audio.rate=44100"]
+    return "\r\n".join(head + objs) + "\r\n"
+
+
+def audio_obj(i, layer, start, end, path, vol="100.00", pos="0.000,0.000,再生範囲,0", speed="100.00", loop="0",
+              extra=()):
+    out = [f"[{i}]", f"layer={layer}", "scene=1", f"frame={start},{end}",
+           f"[{i}.0]", "effect.name=音声ファイル", f"再生位置={pos}", f"再生速度={speed}", f"ファイル={path}",
+           f"ループ再生={loop}", f"[{i}.1]", "effect.name=音声再生", f"音量={vol}", "左右=0.00"]
+    for k, name in enumerate(extra, 2):
+        out += [f"[{i}.{k}]", f"effect.name={name}"]
+    return out
+
+
+def group_obj(i, layer, start, end, vol, n=0):
+    return [f"[{i}]", f"layer={layer}", "scene=1", f"frame={start},{end}",
+            f"[{i}.0]", "effect.name=グループ制御(音声)", f"音量={vol}", "左右=0.00", f"対象レイヤー数={n}"]
+
+
+def text_obj(i, layer, start, end):
+    return [f"[{i}]", f"layer={layer}", "scene=1", f"frame={start},{end}",
+            f"[{i}.0]", "effect.name=テキスト", "テキスト=あ"]
+
+
+class AudioPlanTest(EnvCase):
+    def setUp(self):
+        super().setUp()
+        self.a = self.root / "a.wav"
+        sine_wav(self.a, 1.0)
+
+    def plan(self, objs):
+        return audio.plan(aup2.loads(scene_doc(objs)), 1, FPS)
+
+    def test_segments_and_group(self):
+        objs = group_obj(0, 0, 0, 29, "50.00", n=1) + audio_obj(1, 1, 15, 44, self.a, vol="80.00") \
+            + audio_obj(2, 2, 0, 9, self.a, pos="0.250") + text_obj(3, 3, 0, 59)
+        segs, total = self.plan(objs)
+        self.assertEqual(total, 2.0)
+        s1, s2 = segs
+        self.assertEqual((s1.start, s1.duration, s1.gain), (0.5, 1.0, 0.8))
+        self.assertEqual(s1.windows, [(0.5, 1.0, 0.5)])   # グループ制御はレイヤー 1 だけ、0〜1 秒
+        self.assertEqual((s2.offset, s2.windows), (0.25, []))
+
+    def test_group_zero_means_all_below(self):
+        segs, _ = self.plan(group_obj(0, 0, 0, 59, "30.00") + audio_obj(1, 5, 0, 29, self.a))
+        self.assertEqual(segs[0].windows, [(0.0, 1.0, 0.3)])
+
+    def test_unsupported(self):
+        for kw, msg in [({"vol": "100.00,0.00,直線移動,0"}, "動く値"), ({"speed": "150.00"}, "再生速度"),
+                        ({"loop": "1"}, "ループ"), ({"extra": ["音量フェード"]}, "音量フェード"),
+                        ({"pos": "1.000,3.000,再生範囲,0"}, "再生位置")]:
+            with self.assertRaisesRegex(audio.AudioError, msg):
+                self.plan(audio_obj(1, 1, 0, 29, self.a, **kw))
+
+    def test_missing_file(self):
+        with self.assertRaisesRegex(audio.AudioError, "見つかりません"):
+            self.plan(audio_obj(1, 1, 0, 29, self.root / "none.wav"))
+
+    def test_video_audio_only_when_enabled(self):
+        v = ["[1]", "layer=0", "scene=1", "frame=0,29", "[1.0]", "effect.name=動画ファイル", "再生位置=0.000",
+             "再生速度=100.00", f"ファイル={self.a}", "ループ再生=0", "音声付き=0", "[1.1]", "effect.name=映像再生", "音量=50.00"]
+        self.assertEqual(self.plan(v)[0], [])
+        v[v.index("音声付き=0")] = "音声付き=1"
+        self.assertEqual(self.plan(v)[0][0].gain, 0.5)
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg が無い")
+    def test_mix(self):
+        segs, total = self.plan(audio_obj(1, 1, 30, 44, self.a) + text_obj(2, 2, 0, 59))
+        out = self.root / "mix.wav"
+        audio.mix(segs, total, out, 8000)
+        with wave.open(str(out)) as w:
+            self.assertEqual((w.getnchannels(), w.getframerate()), (2, 8000))
+            self.assertAlmostEqual(w.getnframes() / 8000, 2.0, places=2)
+            data = w.readframes(w.getnframes())
+        samples = struct.unpack(f"<{len(data) // 2}h", data)
+
+        def peak(t0, t1):
+            return max(abs(x) for x in samples[int(t0 * 8000) * 2:int(t1 * 8000) * 2])
+        self.assertEqual(peak(0, 0.95), 0)          # 1 秒目より前は無音
+        self.assertGreater(peak(1.05, 1.45), 10000)  # 1〜1.5 秒は鳴る（オブジェクトの長さ 15 フレーム）
+        self.assertEqual(peak(1.55, 2.0), 0)        # オブジェクトの終わりで切れる
+
+
+class FakeClient:
+    def __init__(self, pid, project, frames_rgb=None):
+        self.pid, self.project, self.calls, self.closed = pid, project, [], False
+        self.busy_once = True
+
+    def call(self, tool, args=None):
+        self.calls.append((tool, args))
+        if tool == "aviutl_get_status":
+            return {"instances": [{"processId": 1, "instanceId": "other", "state": "available"},
+                                  {"processId": self.pid, "instanceId": "mine", "state": "available"}]}, []
+        if tool == "aviutl_get_project":
+            if args["instanceId"] != "mine":
+                return {"path": "C:\\someone\\else.aup2", "currentSceneId": 0}, []
+            return {"path": str(self.project), "currentSceneId": 0}, []
+        if tool == "aviutl_open_scene":
+            return {}, []
+        if tool == "aviutl_render_preview":
+            assert args["instanceId"] == "mine"
+            if self.busy_once:
+                self.busy_once = False
+                raise McpError("aviutl_render_preview: preview_busy")
+            return {"width": args["maxWidth"], "height": args["maxHeight"]}, [png(args["maxWidth"], args["maxHeight"])]
+        raise AssertionError(tool)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+
+
+class FakeProc:
+    pid = 4242
+    closed = False
+
+    def close(self):
+        FakeProc.closed = True
+
+
+@unittest.skipUnless(HAS_FFMPEG, "ffmpeg が無い")
+class ExportTest(EnvCase):
+    def test_export_with_fake_aviutl(self):
+        a = self.root / "a.wav"
+        sine_wav(a, 1.0)
+        p = self.root / "short.aup2"
+        p.write_bytes(scene_doc(audio_obj(1, 1, 0, 29, a) + text_obj(2, 2, 0, 44)).encode("utf-8"))
+        client = FakeClient(4242, p.resolve())
+        FakeProc.closed = False
+        r = export.export(p, progress=lambda s: None, launcher=FakeProc, client_factory=lambda: client)
+        self.assertTrue(r.ok, r.checks)
+        self.assertEqual(r.mp4, p.with_suffix(".mp4").resolve())
+        self.assertEqual(r.frames, 45)
+        self.assertTrue(FakeProc.closed)
+        self.assertIn(("aviutl_open_scene", {"instanceId": "mine", "sceneId": 1}), client.calls)
+        self.assertFalse(list(self.root.glob("*.part.mp4")))
+        self.assertIn("| フレーム数 | OK | 45（シーンは 45） |", export.render_report(r))
+
+    def test_wrong_size_stops_and_closes(self):
+        a = self.root / "a.wav"
+        sine_wav(a, 1.0)
+        p = self.root / "short.aup2"
+        p.write_bytes(scene_doc(audio_obj(1, 1, 0, 29, a), width=64).encode("utf-8"))
+
+        class Shrunk(FakeClient):
+            def call(self, tool, args=None):
+                if tool == "aviutl_render_preview":
+                    return {"width": 32, "height": 48}, [png(32, 48)]
+                return super().call(tool, args)
+        FakeProc.closed = False
+        with self.assertRaisesRegex(export.ExportError, "大きさ"):
+            export.export(p, progress=lambda s: None, launcher=FakeProc,
+                          client_factory=lambda: Shrunk(4242, p.resolve()))
+        self.assertTrue(FakeProc.closed)
+        self.assertFalse(p.with_suffix(".mp4").exists())
+        self.assertFalse(list(self.root.glob("*.part.mp4")))
+
+    def test_unsupported_audio_stops_before_launch(self):
+        a = self.root / "a.wav"
+        sine_wav(a, 1.0)
+        p = self.root / "short.aup2"
+        p.write_bytes(scene_doc(audio_obj(1, 1, 0, 29, a, loop="1")).encode("utf-8"))
+
+        def launcher():
+            raise AssertionError("起動してはいけない")
+        with self.assertRaisesRegex(audio.AudioError, "ループ"):
+            export.export(p, progress=lambda s: None, launcher=launcher, client_factory=lambda: None)

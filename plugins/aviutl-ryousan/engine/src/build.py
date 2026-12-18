@@ -183,6 +183,8 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         raise BuildError(f"出力が親と同じファイルです（親を上書きしてしまう）: {out}")
     mp4 = out.with_suffix(".mp4")
     doc.scenes()[p.scene].set("output.file", str(mp4.resolve()))
+    # 開いたときに、組み直したシーンが表に出るように（書き出しはこのシーンを描く）
+    doc.section("project").set("display.scene", str(p.scene))
     aup2.save(doc, out)
     return Result(out, mp4, rows, notes, old_end + 1, max(o.end for o in objects) + 1, p.fps)
 
