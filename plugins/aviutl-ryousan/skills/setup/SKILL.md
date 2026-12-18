@@ -1,17 +1,18 @@
 ---
 name: setup
-description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。Python の確認、設定（作業フォルダ・素材パックのフォルダ・AquesTalkPlayer の場所）、素材パック、キャラの声と声のソフト（VOICEVOX・AivisSpeech・AquesTalkPlayer など）、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe を確かめ、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」で使う。
+description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。Python の確認、venv の作成（yt-dlp は毎回最新に上げる）、設定（作業フォルダ・素材パックのフォルダ・AquesTalkPlayer の場所）、素材パック、キャラの声と声のソフト（VOICEVOX・AivisSpeech・AquesTalkPlayer など）、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe・yt-dlp を確かめ、YouTube への投稿の設定（投稿先・公開範囲・タイトルなどの決め方・予約の時刻）と認証を行い、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」「投稿の設定を変えて」「YouTube の認証」で使う。
 ---
 
 # setup（初期設定と点検）
 
-初めて使うとき・何かが動かないときに流す。何度流してもよい。Claude は 1〜4 を順に行い、5 の形で報告する。
+初めて使うとき・何かが動かないときに流す。何度流してもよい。Claude は 1〜5 を順に行い、6 の形で報告する。「投稿の設定を変えて」「YouTube の認証」と言われたときは 5 だけを行い、4 の点検を流して 6 で報告する。
 
 ## 決まり（Claude 向け）
 
 - コマンドは **PowerShell ツール**で流す。最後の `"rc=$LASTEXITCODE"` で終了コードを読む。
 - プラグインのフォルダ（`${CLAUDE_PLUGIN_ROOT}`）には何も書かない。エンジンを呼ぶときは `PYTHONDONTWRITEBYTECODE=1` を付ける。
-- エンジンは Python の標準ライブラリだけで動く（決定 P9）。venv は作らない。
+- エンジンは `${CLAUDE_PLUGIN_DATA}/venv`（プラグインを更新しても消えない場所）の Python で流す（決定 P20）。プラグインのフォルダには venv を作らない。
+- **OAuth のクライアント・トークンのファイルは開かない・見せない。**
 - 利用者はプログラミングに詳しくないことがある。「何が足りないか」「何をすればよいか」を日本語で短く伝える。
 
 ## 1. 設定を確かめる
@@ -23,13 +24,13 @@ description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期�
 | AviUtl ExEdit2 の本体（aviutl2_exe、任意） | `${user_config.aviutl2_exe}` |
 | AquesTalkPlayer の本体（aquestalk_player_exe、任意） | `${user_config.aquestalk_player_exe}` |
 
-値が `${user_config.<項目名>}` の形のままのものは未設定。2〜4 は続けてよい（3 の表で NG になる）。報告で次を案内する:
+値が `${user_config.<項目名>}` の形のままのものは未設定。2〜4 は続けてよい（4 の表で NG になる）。報告で次を案内する:
 
 > 設定がまだ入っていません。`/plugin` を開いて aviutl-ryousan を選び、作業フォルダと素材パックのフォルダを入れてください。入れたら Claude Code を開き直して、もう一度「setup して」と言ってください。
 
 - 作業フォルダ: 台本・声・出力を置く自分のフォルダ。素材パックのフォルダと同じ・パックの中にはしない。
 - 素材パックのフォルダ: `pack.json` を持つパックを入れたフォルダ（パックの 1 つ上）。
-- AviUtl ExEdit2 の本体は普通は空でよい（`C:\Program Files\AviUtl2\aviutl2.exe` などを探す）。3 の表で見つからないときだけ入れる。
+- AviUtl ExEdit2 の本体は普通は空でよい（`C:\Program Files\AviUtl2\aviutl2.exe` などを探す）。4 の表で見つからないときだけ入れる。
 - AquesTalkPlayer の本体は、ゆっくりの声（`aquestalk`）を使うキャラがいるときだけ要る。
 
 ## 2. Python を確かめる
@@ -45,30 +46,130 @@ python --version; "rc=$LASTEXITCODE"
 
 どちらも失敗する・3.10 より古いときは止めて案内する: 「Python 3.12 を入れてください（`winget install Python.Python.3.12`、または python.org の Windows installer で *Add python.exe to PATH* に印を付ける）。入れたら Claude Code を開き直して、もう一度 setup してください。」
 
-## 3. 点検を流す
+## 3. venv を作り、依存を入れる
+
+PC の Python で（`py -3.12` がダメなら `python` に置き換える）:
 
 ```powershell
-$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:CLAUDE_PLUGIN_OPTION_AQUESTALK_PLAYER_EXE = "${user_config.aquestalk_player_exe}"; $env:PYTHONDONTWRITEBYTECODE = "1"
-Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { py -3.12 -m src.doctor } finally { Pop-Location }; "rc=$LASTEXITCODE"
+$env:PYTHONDONTWRITEBYTECODE = "1"; py -3.12 "${CLAUDE_PLUGIN_ROOT}/scripts/bootstrap.py" --data "${CLAUDE_PLUGIN_DATA}"; "rc=$LASTEXITCODE"
 ```
+
+- `rc=0`: 出力の `OK: venv は既にある` / `作った` / `入れ直した` を報告に使う。
+- yt-dlp（タイトル案で使う）も同じ venv に入れ、流すたびに最新に上げる。`注意: yt-dlp を入れられませんでした`（`rc=0` のまま）なら、タイトル案だけ使えない。ネットにつながってから、もう一度 setup してもらう。
+- `rc=1`: `NG:` の行をそのまま見せて止める（ネットにつながらない・プロキシなど）。
+
+## 4. 点検を流す
+
+以後、エンジンはこの形で呼ぶ（`<エンジン>` を替える）:
+
+```powershell
+$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:CLAUDE_PLUGIN_OPTION_AQUESTALK_PLAYER_EXE = "${user_config.aquestalk_player_exe}"; $env:CLAUDE_PLUGIN_DATA = "${CLAUDE_PLUGIN_DATA}"; $env:PYTHONDONTWRITEBYTECODE = "1"
+Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" <エンジン> } finally { Pop-Location }; "rc=$LASTEXITCODE"
+```
+
+点検は `<エンジン> = -m src.doctor`。
 
 出力は `| 項目 | 結果 | 中身 | 直し方 |` の表と `NG n 件・注意 m 件`。`rc=1` は NG があるという意味（点検は最後まで済んでいる）。
 
-- 「声のソフト（voicevox）」などが NG で「つながりません」なら、そのソフト（VOICEVOX・AivisSpeech）を起動してもらってから 3 を流し直す。量産のたびに起動しておく必要がある。
+- 「声のソフト（voicevox）」などが NG で「つながりません」なら、そのソフト（VOICEVOX・AivisSpeech）を起動してもらってから 4 を流し直す。量産のたびに起動しておく必要がある。
 - 「キャラの声」が NG なら、中身のメッセージに従って `pack.json` か作業フォルダの `voices.json` を直す。書き方は README の「キャラの声の決め方」。
 - 「声の決まったキャラがいない」は注意。パックを受け取るか、`voices.json` に書くまで量産できない。
-- 声を確かめたいと言われたら、同じ環境変数のまま `py -3.12 -m src.voices list`（一覧）・`py -3.12 -m src.voices say <キャラ> <文>`（試しに作った wav の場所と長さを出す）を流す。
+- 声を確かめたいと言われたら、`<エンジン> = -m src.voices list`（一覧）・`-m src.voices say <キャラ> <文>`（試しに作った wav の場所と長さを出す）を流す。
 
-## 4. AviUtl2 MCP を確かめる（必須。決定 P8）
+### 4-1. AviUtl2 MCP を確かめる（必須。決定 P8）
 
 mp4 の書き出しと試写は AviUtl2 MCP（gomi1124/Aviutl2MCP）を使う。**このプラグインには入っていない**（各自で入れる）。
 
-- 3 の表の「AviUtl2 MCP のサーバー」「AviUtl2 MCP のブリッジ」が NG なら、配布元の手順で入れてもらう。入れたら AviUtl2 を起動し直す。
-- 表が OK でも、Claude Code に登録されていないと Claude が使えない。この session で `mcp__aviutl2__aviutl_get_status` が使えるかを見る。使えなければ、配布元の手順にある `claude mcp add` で登録してもらい、Claude Code を開き直してもらう。
+- 4 の表の「AviUtl2 MCP のサーバー」「AviUtl2 MCP のブリッジ」が NG なら、配布元の手順で入れてもらう。入れたら AviUtl2 を起動し直す。
+- 4 の表が OK でも、Claude Code に登録されていないと Claude が使えない。この session で `mcp__aviutl2__aviutl_get_status` が使えるかを見る。使えなければ、配布元の手順にある `claude mcp add` で登録してもらい、Claude Code を開き直してもらう。
 - AviUtl2 が起動していれば `mcp__aviutl2__aviutl_get_status` で `connectionState` を見る。起動していないのは NG ではない（量産のときに起動する）。
 
-## 5. 報告
+## 5. YouTube への投稿の設定と認証
 
-1. 3 の表をそのまま見せる（4 の結果の行を足す）。
+量産の最後に、完成したショートを YouTube に投稿する（upload スキル）。ここでは投稿の決め方を設定し、認証を済ませる。エンジンの呼び方は 4 のコマンドの `-m src.doctor` を替えたもの。**OAuth のクライアント・トークンのファイルは開かない・見せない。**
+
+### 5-1. 投稿の決め方
+
+```
+<エンジン> = -m src.upload settings
+```
+
+今の設定（無ければ既定）が出る。**設定のファイルがまだ無い（出力に「まだ無いので既定」）か、利用者が変えたいと言ったときだけ**、AskUserQuestion で 4 問まとめて尋ねる（setup を流し直すたびには尋ねない）:
+
+| 問い | 選択肢（先頭が既定） | 設定 |
+|---|---|---|
+| 完成したショートをどこに投稿しますか | YouTube ショート（推奨）／投稿しない | `destination=youtube`・`none` |
+| 公開範囲は | 予約公開（推奨。非公開で上げ、指定の時刻に自動で公開）／非公開／即時公開 | `privacy=scheduled`・`private`・`public` |
+| タイトル・説明欄・タグは | 自動（推奨。タイトル案の推奨とパックのクレジット）／投稿前に確認／手入力 | `metadata=auto`・`confirm`・`manual` |
+| 予約公開の時刻は | 毎日 18:00 の空いている枠（推奨）／毎日 18:00（同じ時刻に重なってもよい）／Other に時刻（`12:00,18:00` のように複数可） | `schedule_rule=next_free`・`fixed`、`schedule_times=18:00` |
+
+続けて、もう 1 回の AskUserQuestion で次を尋ねる（YMM4 版 P380）:
+
+| 問い | 選択肢（先頭が既定） | 設定 |
+|---|---|---|
+| 投稿が済んだ mp4 はどうしますか（1 本 50〜200 MB。`.aup2` は残るので、あとで書き出し直せる） | 残す（推奨）／消す（プラグインが量産して書き出し、上げ終わったものだけ。ごみ箱に入れず完全に消す） | `mp4_after_upload=keep`・`delete` |
+
+答えを `<項目>=<値>` に直して書く（例）:
+
+```
+<エンジン> = -m src.upload settings destination=youtube privacy=scheduled metadata=auto schedule_rule=next_free schedule_times=18:00
+```
+
+- 「空いている枠」は、毎日の時刻のうち、投稿先のチャンネルで YouTube に予約中の動画（最近の 50 本）と、手元の投稿の記録のうち同じチャンネルの予約が使っていない一番早い枠。ほかのチャンネルの予約は枠を埋めない。今から `lead_minutes`（既定 30 分）より近い枠は使わない。
+- **認証済みのチャンネルが 2 つ以上のときだけ**（4 の表の「YouTube の認証」が「認証済みのチャンネル 2 個」以上。5-2 で 2 つ目を認証したときも、そのあとにここへ戻る）、上の 4 問に続けて AskUserQuestion で次を尋ねる（1 回に 4 問まで。チャンネルが多ければ分ける）。1 つなら尋ねない（上の 4 問だけ）。チャンネルの名前と ID は `settings` の出力の「チャンネルごと」の行（「<名前>」（UC…））から取る（YMM4 版 P364・P367）。
+
+  | 問い | 選択肢（先頭が既定） | 設定 |
+  |---|---|---|
+  | <チャンネル名> の予約公開の時刻は？（1 日に出す本数ぶん）（チャンネルごとに 1 問） | ほかのチャンネルと同じ（推奨。上の予約公開の時刻）／毎日 18:00／10:00 と 18:00／Other に時刻（`10:00,15:00,18:00` のように複数可） | 同じ: `channels.<UC…>.schedule_times=`（チャンネルの値を外す）。ほか: `channels.<UC…>.schedule_times=<時刻>` と `channels.<UC…>.label=<チャンネル名>` |
+  | 同じ動画（同じ mp4）を <A> と <B> の両方に上げてよいですか（1 問） | 毎回確かめる（推奨。2 つ目のチャンネルに上げるとき `--again` が要る）／上げてよい／上げない（チャンネルごとに別の動画を作る） | `cross_post=ask`・`allow`・`forbid` |
+
+  例: `<エンジン> = -m src.upload settings "channels.UCxxxxxxxxxxxxxxxxxxxxxx.schedule_times=10:00,15:00,18:00" "channels.UCxxxxxxxxxxxxxxxxxxxxxx.label=最強連盟" cross_post=ask`。書いたら出力の「チャンネルごと」の行を見せて確かめてもらう（チャンネルの値の無い項目には「（共通）」が付く）。
+  - `cross_post` は、別のチャンネルに上げた記録のある mp4 の扱い。同じチャンネルに同じ mp4 を上げ直すのは、どの値でも `--again` が要る（今までどおり）。`forbid` は別のチャンネルの記録があれば `--again` でも止める。
+- **投稿が済んだ mp4**（`mp4_after_upload`）: 「消す」にすると、投稿のたびに、前の分も含めて上げ終わった mp4 を確かめて消す（消す条件は upload スキルの 6）。利用者が自分で書き出した・編集した・持ち込んだ mp4 は消さない。認証済みのチャンネルが 2 つ以上で `cross_post` が `ask`・`allow` だと、もう 1 つのチャンネルに上げるか「もう上げない」と答えるまで残る（`settings` の出力に `注意:` が出る）。同じ動画を 2 つのチャンネルに上げない運用なら `cross_post=forbid` を合わせて勧める。「ディスクの空きが足りない」「投稿した mp4 を消すようにして」と言われたときも、ここだけを尋ねて書く。
+- **投稿先のチャンネル**（`channel`。言われたときだけ変える）: 既定は空で、動画が素材を使うパックの `pack.json` の `channel.youtube_channel_id` に上げる。この PC ではパックのチャンネルではなく別のチャンネル（自分のチャンネルなど）に上げると言われたら、そのチャンネルの URL か ID を尋ねて `channel=<答え>` で書く（どのパックの動画もそこに上がる。パックの channel はタイトル案の参考にそのまま使う）。パックに戻すときは `channel=`。書いたら 5-2 でそのチャンネルの認証を確かめる（YMM4 版 P191・P192）。
+- 利用者が JSON を書くことはない。値は問いで聞いて `settings <項目>=<値>` で書く（チャンネルごとの値は `channels.<UC…>.<項目>=<値>`。書ける項目は `schedule_times`・`schedule_rule`・`cross_post`・`label`。空の値で外すと上の共通の値に戻る）。
+- ほかの項目（言われたときだけ変える）: `category_id`（既定 22。ゲームは 20）、`tags`（既定のタグ。`,` 区切り）、`description_head`（説明欄の頭に入れる文。改行は `\n` と書く。例: `"description_head=【Discordはこちら】\nhttps://…"`）、`made_for_kids`（既定 false）、`notify_subscribers`（既定 true）、`daily_upload_limit`（1 日の投稿の上限。既定 100）、`audited`（5-3）。
+- 投稿しない（`destination=none`）なら 5-2・5-3 は飛ばす。
+
+### 5-2. 認証（4 の表の「YouTube の認証」「投稿先のチャンネル（<パック> か 投稿の設定）」）
+
+認証は**チャンネルごと**に保存する。チャンネルを増やしても前の認証は残り、切り替えで認証し直すことはない。投稿先は投稿の設定の `channel`（5-1）があればそれで、「投稿先のチャンネル（投稿の設定）」の行に 1 つだけ出る。無ければパックの `pack.json` の `channel.youtube_channel_id` で決まり、「投稿先のチャンネル（<パック>）」の行にパックごとに出る。どちらの行も、そのチャンネルの認証の有無を見る（下の「<パック>」の案内は「投稿の設定」の行にも当てはめる）。
+
+- **「YouTube の認証」が OK**: 切れていないかを確かめる（認証済みのチャンネルごとに 1 回問い合わせる）。`<エンジン> = -m src.upload check`。`rc=0` なら済み。`rc=2` なら出力の「認証し直す・認証するチャンネル」を、下の「認証する」で 1 つずつ認証する。
+- **「投稿先のチャンネル（<パック>）」が注意で「の認証が無い」**: そのチャンネル（中身の `UC…` か `@…`）を下の「認証する」で認証する。
+- **「投稿先のチャンネル（<パック>）」が「channel.youtube_channel_id が無い」**: そのパックの動画は投稿の前に止まる（投稿先を推測しない）。投稿に使うパックなら、投稿先のチャンネルの URL を利用者に尋ね、パックの `pack.json` の `channel.youtube_channel_id` に書くよう案内する（pack スキルでパックを返す）。素材だけのパックなら（中身が「—」）そのままでよい。
+- 中身に「どのチャンネルのものかが記録されていません」とあれば、前の版で保存した認証が残っている。`check` を流すと問い合わせて分ける（認証し直さなくてよい）。
+- **「OAuth クライアントがまだ無い」**: 利用者に Google Cloud で OAuth クライアントを作ってもらう（自分の Google アカウントで、無料）。次の手順を見せる:
+  1. https://console.cloud.google.com/ でプロジェクトを作る（名前は何でもよい）。
+  2. 「API とサービス」→「ライブラリ」で **YouTube Data API v3** を有効にする。続けて **YouTube Analytics API** も有効にしておくとよい（再生数の分析で使う。AviUtl2 版の再生数の分析はまだ無い。無くても投稿はできる）。
+  3. 「OAuth 同意画面」（Google Auth Platform）: 対象は「外部」、アプリ名と連絡先のメールを入れる（ロゴは入れない。入れると Google の審査が要る）。**公開ステータスは「テスト」のままにする**（「アプリを公開」は押さない）。「対象」の**テストユーザーに、投稿先のチャンネルを管理している Google アカウントを足す**（ブランドアカウントのチャンネルなら、そのチャンネルを管理している個人の Google アカウント）。足していないと、許可の画面で「<アプリ名> は Google の審査プロセスを完了していません。このアプリは現在テスト中で、デベロッパーに承認されたテスターのみがアクセスできます」と出て止まる。そう出たら、選んだアカウントをテストユーザーに足してから認証し直す。
+     - 「テスト」のままだと、認証は **7 日で切れる**（そのたびに下の「認証する」で認証し直す。下の「7 日で切れたとき」）。
+     - 「本番環境」にしたいと言われたら: 「アプリを公開」を押すと「ブランディング ページで構成を完了する必要があります」と出て、youtube.upload は機密性の高いスコープなので、ブランディングに**ホームページとプライバシーポリシーの公開 URL が要る**。Google の審査に回ることもある。URL を用意できる人だけにし、既定はテストのままにする。
+  4. 「認証情報」→「認証情報を作成」→「OAuth クライアント ID」→ 種類「**デスクトップ アプリ**」→ 作ったら JSON をダウンロードする。
+  5. JSON のファイルの場所を Claude に伝える（リポジトリ・共有フォルダ・素材パックには置かない）。
+- **認証する**（「未認証」・`check` が `rc=2`）: 「ブラウザで Google の許可の画面が開きます。投稿先のチャンネルのアカウントを選んで、すべての項目を許可してください（予約の時刻を変えるため、動画の編集・削除の項目も出ます。プラグインが使うのは予約の時刻の変更だけです）。『このアプリは Google で確認されていません』と出たら『詳細』→『（アプリ名）に移動』で進みます」と伝えてから流す（タイムアウト 600000。利用者が許可するまで最大 5 分待つ）:
+
+  ```
+  <エンジン> = -m src.upload auth --client "<JSON のパス>"
+  ```
+
+  2 回目からは `--client` は要らない（保存してある）。認証するチャンネルが決まっているときは、流す前に「<チャンネル> のアカウント（ブランドアカウントならそのチャンネル）を選んでください」と伝える。`rc=0` で「認証しました: チャンネル「…」」と、認証済みのチャンネルの一覧・パックごとの投稿先の認証の有無が出る。「まだ認証の無い投稿先」が出たら、そのチャンネルのアカウントを選んでもらってもう一度流す（違うチャンネルを認証しても前の認証は消えない。同じチャンネルなら置き換わる）。`rc=2` は出力の案内（許可されなかった項目・時間切れ・デスクトップ アプリでない）をそのまま伝える。
+- **「予約の変更の許可」が注意のとき**: 中身の認証は、予約を変える許可（`youtube.force-ssl`）を足す前のもの。投稿はそのまま動くが、予約の時刻の変更（upload スキルの 5）ができない。上の「認証する」でそのチャンネルを認証し直す（許可の画面ですべての項目に印を付ける。チャンネルが複数なら 1 つずつ。同じチャンネルの認証が置き換わる）。`check` の出力の「予約を変える許可（youtube.force-ssl）の無い認証」も同じ。`auth` が「許可されなかった項目があります（youtube.force-ssl）」で `rc=2` なら、印を付け忘れているので、もう一度流してすべてに印を付けてもらう（YMM4 版 P261）。
+- **7 日で切れたとき**（OAuth 同意画面が「テスト」のとき）: 4 の表の「YouTube の認証」はネットに出ないので OK のまま（認証した日時が出る。7 日たっていたら切れている）。`check` が「認証が使えません: チャンネル…: 認証が切れているか、取り消されています（invalid_grant）」と `rc=2`「認証し直す・認証するチャンネル: UC…」を出す（投稿でも同じ文で `rc=2`）。出力の後ろに「テストのままなら、7 日ごとに『setup して』で認証し直してください」と出るので、そのとおりそのチャンネルを下の「認証する」で認証し直す（`--client` は要らない。同じチャンネルの認証が置き換わり、そこから 7 日使える）。
+- 保存先は `${CLAUDE_PLUGIN_DATA}/youtube/`（認証は `tokens/<チャンネル ID>.json`。プラグインを更新しても消えない、この PC の利用者の場所）。作業フォルダにもリポジトリにも置かない。
+
+### 5-3. API プロジェクトの監査（4 の表の「API プロジェクトの監査（非公開ロック）」）
+
+Google の監査（YouTube API Services の監査）を通っていない API プロジェクトからのアップロードは、予約公開・即時公開にしても**非公開に固定される**ことがある（2020-05-28 以降に作ったプロジェクトに課された制限。2026-11 の公式ドキュメントは「制限しない」と書いているが、古いプロジェクトや運用の変更に備えて確かめる）。
+
+- 表が注意で「監査は分からない」なら、AskUserQuestion で 1 問: 「このプロジェクトは YouTube API の監査を通っていますか」→ `通っていない・分からない`（そのまま）／`通っている`（`audited=yes`）。
+- 投稿のたびにエンジンが YouTube の応答で確かめ、非公開に変えられたら upload の結果（`rc=3`）とこの行で知らせる。そうなったら、YouTube Studio で公開範囲を手で変えてもらい、監査の申請 https://support.google.com/youtube/contact/yt_api_form を案内する。
+- 「1 日の投稿の上限」: 手元の記録で数えた今日（米国太平洋時間の日付）の本数。2026-11 の公式ドキュメントでは videos.insert は別枠で 1 日 100 回（既定の `daily_upload_limit`）。Google Cloud の「割り当て」で枠が小さい（例: 1 回 1600 単位・1 日 10000 単位の古い枠なら 6 本）ときは `daily_upload_limit=6` にする。
+
+5 で設定や認証を変えたら、4 をもう一度流して表を最新にする。
+
+## 6. 報告
+
+1. 4 の表をそのまま見せる（4-1 の結果の行を足す）。
 2. NG と注意について、やること（直し方）を番号つきで短く書く。
 3. すべて OK なら「量産の準備ができました」と伝える。

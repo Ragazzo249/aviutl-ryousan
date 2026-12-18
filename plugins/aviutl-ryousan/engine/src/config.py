@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import RyousanError
@@ -18,6 +19,7 @@ KEYS = {"workspace_dir": "作業フォルダ", "packs_dir": "素材パックの�
 OPTIONAL_KEYS = {"aviutl2_exe": "AviUtl ExEdit2 の本体（aviutl2.exe）",
                  "aquestalk_player_exe": "AquesTalkPlayer の本体（AquesTalkPlayer.exe）"}
 PACK_FILE = "pack.json"
+FORMATS_OF = "formats_of"
 VOICES_FILE = "voices.json"
 # スキル本文の置き換えが効かなかったとき、値がこの形のまま渡ってくる
 UNSET_MARK = "${user_config."
@@ -97,15 +99,71 @@ def load_json(path: Path, what: str) -> dict:
     return data
 
 
-def packs(root: Path | None = None) -> list[tuple[Path, dict]]:
-    """packs_dir の直下で pack.json を持つフォルダをすべて有効なパックとする（YMM4 版 P10 と同じ）。"""
+# --- 素材パック（YMM4 版と同じ形。決定 P18） ---
+
+@dataclass(frozen=True)
+class Pack:
+    name: str
+    dir: Path
+    data: dict
+
+
+def _load_pack(p: Path) -> Pack:
+    data = load_json(p, "素材パックの pack.json ")
+    if not isinstance(data.get("name"), str) or not data["name"]:
+        raise ConfigError(f"素材パックの {PACK_FILE} に name がありません: {p}")
+    fo = data.get(FORMATS_OF, [])
+    if not isinstance(fo, list) or not all(isinstance(x, str) and x for x in fo):
+        raise ConfigError(f"素材パックの {PACK_FILE} の {FORMATS_OF} がパック名の配列ではありません: {p}")
+    if data["name"] in fo:
+        raise ConfigError(f"素材パックの {PACK_FILE} の {FORMATS_OF} に自分の名前 {data['name']!r} があります: {p}")
+    return Pack(data["name"], p.parent.resolve(), data)
+
+
+def packs(root: Path | None = None) -> list[Pack]:
+    """packs_dir の直下で pack.json を持つフォルダをすべて有効なパックとする（YMM4 版 P10 と同じ）。無ければ空。"""
     root = root or packs_dir()
-    found = []
-    for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        f = d / PACK_FILE
-        if f.is_file():
-            found.append((d, load_json(f, "パックの pack.json ")))
+    found = [_load_pack(d / PACK_FILE) for d in sorted(p for p in root.iterdir() if p.is_dir())
+             if (d / PACK_FILE).is_file()]
+    names = [p.name for p in found]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        raise ConfigError(f"素材パックの名前が重なっています: {dup}（{root}）")
     return found
+
+
+def pack_named(name: str) -> Pack:
+    ps = packs()
+    for p in ps:
+        if p.name == name:
+            return p
+    raise ConfigError(f"素材パック {name!r} がありません（ある: {[p.name for p in ps]}）")
+
+
+# 利用者のパックが formats_of で別のパック（フォーマットのパック）を名指しすると、そのパックのフォーマットで作る動画の
+# チャンネルの設定は利用者のパックから引く（YMM4 版 P257）
+
+def _claimers(pack: Pack, ps: list[Pack]) -> list[Pack]:
+    return [p for p in ps if pack.name in (p.data.get(FORMATS_OF) or [])]
+
+
+def channel_pack(pack: Pack, ps: list[Pack] | None = None) -> Pack:
+    ps = packs() if ps is None else ps
+    hit = _claimers(pack, ps)
+    if len(hit) > 1:
+        raise ConfigError(f"素材パック {pack.name!r} を {FORMATS_OF} に書いたパックが複数あり、チャンネルの設定が決まりません"
+                          f"（{[p.name for p in hit]}）。どれか 1 つの {PACK_FILE} から {pack.name!r} を外してください")
+    return hit[0] if hit else pack
+
+
+def channel_packs(ps: list[Pack] | None = None) -> list[Pack]:
+    """チャンネルの設定を持ちうるパック: ほかのパックの formats_of に名指しされたパックを除く。"""
+    ps = packs() if ps is None else ps
+    return [p for p in ps if not _claimers(p, ps)]
+
+
+def out_dir() -> Path:
+    return workspace_dir() / "_out"
 
 
 def local_voices(ws: Path | None = None) -> dict:
