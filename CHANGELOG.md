@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.9.0（2026-12-18）
+
+- 小ネタの題材と画像の差し替え（`python -m src.trivia`）・題材ファイルと当て方（`python -m src.topics`）・告知の枠への告知の中身の差し替え（`python -m src.promo`）を YMM4 版から写した（決定 P26）。組み立てで `.aup2` の親の画像・札・音・動画を替え、拡大率を親の素材に合わせる。使った題材はチャンネルのパックに記録する。
+- Minecraft Wiki の画像の取得（`python -m src.wiki_image`）と、素材の中身の目録（`python -m src.contents`）を写した。
+- Minecraft の効果音の取り出し（`python -m src.mc_sounds`）。親の音はパックに写さず `${MC_SOUNDS}` で指す。点検に「Minecraft の効果音」の行。
+- venv に Pillow を足した。
+
 ## 0.8.0（2026-12-18）
 
 - チャンネルの聞き取り（channel スキル、`python -m src.interview`）を YMM4 版から写した（決定 P25）。下書きから続きができ、パックに書くのは 1 回だけ。

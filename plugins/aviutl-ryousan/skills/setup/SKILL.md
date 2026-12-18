@@ -84,6 +84,14 @@ mp4 の書き出しと試写は AviUtl2 MCP（gomi1124/Aviutl2MCP）を使う。
 - 4 の表が OK でも、Claude Code に登録されていないと Claude が使えない。この session で `mcp__aviutl2__aviutl_get_status` が使えるかを見る。使えなければ、配布元の手順にある `claude mcp add` で登録してもらい、Claude Code を開き直してもらう。
 - AviUtl2 が起動していれば `mcp__aviutl2__aviutl_get_status` で `connectionState` を見る。起動していないのは NG ではない（量産のときに起動する）。
 
+### 4-2. Minecraft の効果音を取り出す（4 の表に「Minecraft の効果音」の行があるとき。決定 P26）
+
+パックの親が Minecraft の効果音（`${MC_SOUNDS}\…`）を使うと、4 の表に「Minecraft の効果音」の行が出る。注意なら、各自の PC で取り出す（Mojang の音なので、パックでは配らない）:
+
+1. Minecraft Java 版をランチャーで一度起動してあることを確かめる（ゲームのファイルが `%APPDATA%\.minecraft\assets` にできる。別の場所に入れているなら、その `.minecraft` の場所を聞く）。
+2. `<エンジン> = -m src.mc_sounds`（別の場所なら `--minecraft "<.minecraft の場所>"`）。作業フォルダの `minecraft_sounds/` に、音楽とレコードを除く効果音を写してカタログを作る。2 回目からは変わった分だけ写す。
+3. 親を作るときに音を探すなら `<エンジン> = -m src.mc_sounds find <語>`（例: `ゾンビ`）。説明・長さ・ファイルの場所が出る。そのファイルを AviUtl2 で親に置けば、登録で `${MC_SOUNDS}` に書き直る。
+
 ## 5. YouTube への投稿の設定と認証
 
 量産の最後に、完成したショートを YouTube に投稿する（upload スキル）。ここでは投稿の決め方を設定し、認証を済ませる。エンジンの呼び方は 4 のコマンドの `-m src.doctor` を替えたもの。**OAuth のクライアント・トークンのファイルは開かない・見せない。**

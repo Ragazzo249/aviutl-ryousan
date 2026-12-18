@@ -90,7 +90,7 @@ def check_packs(pk: Path | None) -> list[Row]:
         return [Row("素材パック", WARN, f"pack.json を持つフォルダが無い: {pk}",
                     "パックを受け取って、このフォルダの直下に置く")]
     names = ", ".join(pk.name for pk in found)
-    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")] + check_channels(found)
+    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")] + check_channels(found) + check_mc_sounds(found)
 
 
 def check_channels(found: list[config.Pack]) -> list[Row]:
@@ -122,6 +122,25 @@ def check_channels(found: list[config.Pack]) -> list[Row]:
         else:
             rows.append(Row(name, OK, f"聞き取り済み（{raw['interviewed']}、目的 {raw['purpose']}）"))
     return rows
+
+
+def check_mc_sounds(found: list[config.Pack]) -> list[Row]:
+    """パックの親が ${MC_SOUNDS}（各自が取り出す Minecraft の効果音）を使うときだけ、取り出してあるかを見る（決定 P26）。"""
+    from . import mc_sounds
+    users = sorted({pk.name for pk in found for a in pk.dir.rglob("*.aup2")
+                    if "${MC_SOUNDS}" in a.read_text(encoding="utf-8", errors="replace")})
+    if not users:
+        return []
+    name = "Minecraft の効果音"
+    try:
+        cat = mc_sounds.default_catalog()
+    except RyousanError as e:
+        return [Row(name, WARN, str(e), "上の設定を直す")]
+    if cat.is_file():
+        n = len(json.loads(cat.read_text(encoding="utf-8")).get("sounds") or {})
+        return [Row(name, OK, f"取り出し済み（{n} 本、{cat.parent}）")]
+    return [Row(name, WARN, f"パック {', '.join(users)} の親が使うが、まだ取り出していない（{cat.parent}）",
+                "Minecraft Java 版を一度起動してから、setup の手順で取り出す（python -m src.mc_sounds）")]
 
 
 def check_aviutl() -> list[Row]:

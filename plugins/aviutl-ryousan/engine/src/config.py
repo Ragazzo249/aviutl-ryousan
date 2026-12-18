@@ -235,6 +235,11 @@ def out_dir() -> Path:
     return workspace_dir() / "_out"
 
 
+def mc_sounds_dir() -> Path:
+    """取り出した Minecraft の効果音（src.mc_sounds）。パックには写さず、親は ${MC_SOUNDS} で指す（決定 P26）。"""
+    return workspace_dir() / "minecraft_sounds"
+
+
 def local_voices(ws: Path | None = None) -> dict:
     """作業フォルダの voices.json（この PC だけの声の設定）。無ければ空。"""
     ws = ws or workspace_dir()

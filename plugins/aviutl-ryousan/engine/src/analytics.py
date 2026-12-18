@@ -989,11 +989,8 @@ def target_status(rs: list[dict], target: str, channel_ok: bool, aged: int, s: d
 
 
 def trivia_subjects() -> dict[str, list[str]]:
+    from . import trivia
     out: dict[str, list[str]] = {}
-    try:
-        from . import trivia  # 小ネタ（段 C6c）
-    except ImportError:
-        return out
     try:
         for t in trivia.used_topics(config.packs()):
             if t.get("name"):

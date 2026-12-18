@@ -319,8 +319,9 @@ def _caption(e: dict) -> str:
     return plain("\n".join(caps) if isinstance(caps, list) and caps else e.get("text") or "")
 
 
-def said_lines(fmt: formats.Format, entries: list) -> list[Said]:
-    """フォーマットの行と台本の行（固定の行を埋めた後）を順に組み、字幕が親と違う行を返す（読みだけの違いは主張を変えない）。"""
+def said_lines(fmt: formats.Format, entries: list, promo_ids: set[str] = frozenset()) -> list[Said]:
+    """フォーマットの行と台本の行（固定の行を埋めた後）を順に組み、字幕が親と違う行を返す（読みだけの違いは主張を変えない）。
+    promo_ids は告知の中身が埋めた行（聞き取りで出どころを確かめたので、主張の記録は要らない。裁定は当てる）。"""
     out = []
     for i, e in enumerate(entries):
         spec = fmt.lines[i] if i < len(fmt.lines) else {}
@@ -328,7 +329,8 @@ def said_lines(fmt: formats.Format, entries: list) -> list[Said]:
             continue
         text = _caption(e)
         if flat(text) != flat(plain(spec.get("parent_text") or "")):
-            out.append(Said(spec.get("id") or f"L{i + 1:02d}", text))
+            lid = spec.get("id") or f"L{i + 1:02d}"
+            out.append(Said(lid, text, lid in promo_ids))
     return out
 
 
@@ -337,14 +339,13 @@ def home_of_format(fmt: formats.Format) -> config.Pack | None:
 
 
 def check(script_path: Path) -> Report:
-    from .build import _fill_fixed, load_script
+    from .build import load_script, prepare
     script_path = Path(script_path).resolve()
-    script = load_script(script_path)
-    if not isinstance(script.get("format"), str):
-        # 親を直接指す台本はチャンネルが決まらないので、確かめない
+    if isinstance(load_script(script_path).get("parent"), str):
+        # 親を直接指す台本はチャンネルが決まらないので、確かめない（組み立ても parent を先に使う）
         return examine(script_path, [], None)
-    fmt = formats.find(script["format"])
-    return examine(script_path, said_lines(fmt, _fill_fixed(script["lines"], fmt)), home_of_format(fmt))
+    pr = prepare(script_path)  # 組み立ての前半（題材ファイル・告知の中身で埋めた後の行）をそのまま使う
+    return examine(script_path, pr.said, home_of_format(pr.fmt))
 
 
 def main(argv=None) -> int:

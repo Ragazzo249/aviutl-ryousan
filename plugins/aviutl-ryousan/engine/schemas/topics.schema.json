@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/topics.schema.json",
+  "title": "題材ファイル（小ネタの題材。フォーマットとも台本とも別。YMM4 版 P243）",
+  "description": "動画ごとに変わる小ネタの題材を、フォーマットの行の id を持たずに書く。どの文をどの行に、どの絵をどの枠に当てるかは、フォーマットの隣の当て方（<フォーマット名>.fill.json。schemas/fill.schema.json）が持つ。台本の topics で指すと、組み立て（src.build）が台本の lines・trivia・images に直してから流す。同じ題材ファイルを、当て方のある別のフォーマットにも流せる",
+  "type": "object",
+  "required": ["version", "name", "topics"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "description": "題材ファイルの名前（topics/<名前>.json と同じにしておくと探しやすい）", "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" },
+    "title": { "description": "どんな題材か（1 行）", "type": "string" },
+    "genre": { "description": "分野（食べ物の雑学など）", "type": "string" },
+    "kind": { "description": "この題材で作る動画の型（再生数の分析のカテゴリ。YMM4 版 P255）。パックの pack.json の domain.kinds の名前。台本に kind が無いときだけ使う", "type": "string", "pattern": "^[a-z][a-z0-9]*$" },
+    "note": { "type": "string" },
+    "topics": {
+      "description": "小ネタ 1 本ごとの題材。台本の topics.use で選ばなければ、先頭からフォーマットの小ネタの順に当てる",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "subject", "title", "known", "novelty", "novelty_type", "why_not_classic", "lines", "images"],
+        "properties": {
+          "id": { "description": "題材の名前（このファイルの中で一意）。台本の topics.use で指す", "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" },
+          "subject": { "description": "主役（使用済みの照合に使う。trivia_log.json に記録する）", "type": "string", "minLength": 1 },
+          "title": { "description": "どんな小ネタか（1 行）。数字・条件・版の違いのどれかを入れる", "type": "string", "minLength": 1 },
+          "known": { "description": "よく知られている部分。5 字以上（YMM4 版 P107）", "type": "string", "minLength": 1 },
+          "novelty": { "description": "この動画で言う新しさ（数字・条件・版の違いのどれか）。台詞でも言う。8 字以上", "type": "string", "minLength": 1 },
+          "novelty_type": { "description": "number = 数字・condition = 条件・edition = 版の違い", "enum": ["number", "condition", "edition"] },
+          "why_not_classic": { "description": "なぜ定番でないか。15 字以上", "type": "string", "minLength": 1 },
+          "source_kind": { "description": "事実の出典の種類（台本を確かめる人向け。エンジンは読まない）", "type": "string" },
+          "lines": {
+            "description": "台詞を役割の名前で持つ（setup = 前振り・fact = 事実・punchline = ツッコミ・after = 補足など）。当て方がどの役割をどの行に当てるかを決める。使わない役割があってもよい",
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+            "additionalProperties": { "$ref": "#/$defs/line" }
+          },
+          "images": {
+            "description": "絵を役割の名前で持つ（subject = 主役・condition = 条件・result = 結果・detail = 細部など）。当て方がどの役割をどの枠に当てるかを決める",
+            "type": "object",
+            "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+            "additionalProperties": {
+              "type": "object",
+              "required": ["file"],
+              "properties": {
+                "file": { "description": "画像。ファイル名だけならフォーマットの trivia.image_dir の下（台本の images の file と同じ）。パスの変数で書いてもよい", "type": "string", "minLength": 1 },
+                "want": { "description": "どんな絵か（絵を用意する人向け）", "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "lines": {
+      "description": "小ネタの外の台詞（小ネタの後の反応など）を役割の名前で持つ。当て方の lines が行に当てる",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+      "additionalProperties": { "$ref": "#/$defs/line" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["text", "reading"],
+      "properties": {
+        "text": { "description": "台詞（字幕。改行は \\n か \\r\\n）", "type": "string", "minLength": 1 },
+        "reading": { "description": "読み", "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

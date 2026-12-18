@@ -1,5 +1,7 @@
 """チャンネルの聞き取りの答え（pack.json の profile）と、告知の枠の無いフォーマットを通す印（formats_without_promo）。
 YMM4 版 P274〜P276。"""
+import json
+
 import pytest
 
 from channel_env import GOOD, channel_pack, edit, good
@@ -115,6 +117,14 @@ def test_formats_without_promo_of_a_pack_not_named_has_no_effect(env, capsys, fo
     channel_pack(env, promo=None, formats_of=formats_of, profile=good(formats_without_promo=["mini"]))
     rc, out = _check(capsys, "--pack", "mych")
     assert rc == 1 and "パック minipack から引くので、この印は効きません" in out
+
+
+def test_formats_without_promo_with_a_promo_in_the_fill_is_a_contradiction(env, capsys):
+    (env.pack / "formats" / "mini.fill.json").write_text(json.dumps(
+        {"version": 1, "format": "mini", "promo": {"lines": {"L01": "name_lead"}, "items": []}}), encoding="utf-8")
+    channel_pack(env, profile=good(formats_without_promo=["mini"]))
+    rc, out = _check(capsys, "--pack", "mych")
+    assert rc == 1 and "当て方 mini.fill.json に promo（告知の枠の行と部品）があります" in out
 
 
 def test_formats_without_promo_of_the_named_format_passes(env, capsys):

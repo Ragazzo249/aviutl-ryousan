@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yomogishort.local/schemas/contents.schema.json",
-  "title": "素材の中身の目録（素材パックの contents.json。1 素材 1 行。決定 P214〜P216）",
-  "description": "背景の録画・画像に何が映っているかと、使わない印。台本を書く Claude が読んで台詞に合う素材を選び、src.adlib は台本の差し込み口の素材がここにあるか・使わない印が無いかを確かめる。出典と権利は assets.json のまま（ここには書かない）。説明は録画のフレーム（python -m src.contents frames）を見て書き、python -m src.contents merge で足す",
+  "title": "素材の中身の目録（素材パックの contents.json。1 素材 1 行。YMM4 版 P214〜P216）",
+  "description": "背景の録画・画像に何が映っているかと、使わない印。台本を書く Claude が読んで台詞に合う素材を選び、組み立て（src.build）は、小ネタの画像と告知の部品に差し替える素材に使わない印が無いかを確かめる。出典と権利は assets.json のまま（ここには書かない）。説明は録画のフレーム（python -m src.contents frames）を見て書き、python -m src.contents merge で足す",
   "type": "object",
   "required": ["version", "contents"],
   "properties": {
@@ -45,14 +45,14 @@
           }
         },
         "avoid": {
-          "description": "この素材を使わない（src.adlib が止める）",
+          "description": "この素材を使わない（組み立てが止める）",
           "type": "object",
           "required": ["reason", "note"],
           "properties": { "reason": { "$ref": "#/$defs/reason" }, "note": { "type": "string", "pattern": "\\S" } },
           "additionalProperties": false
         },
         "avoid_ranges": {
-          "description": "この区間を画面に出さない（秒は素材のファイルの中の時刻。src.adlib は出る範囲が重なると止める）",
+          "description": "この区間を画面に出さない（秒は素材のファイルの中の時刻。アドリブ（YMM4 版）は出る範囲が重なると止める。AviUtl2 版は今は見ない）",
           "type": "array",
           "items": {
             "type": "object",
