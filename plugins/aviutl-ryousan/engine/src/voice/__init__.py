@@ -12,7 +12,6 @@ type が command の声のソフト（任意のコマンドを流す）は voice
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from ..errors import RyousanError
 
@@ -101,12 +100,13 @@ def _entries(characters, where: str):
     return characters.items()
 
 
-def voices(packs: list[tuple[Path, dict]], local: dict) -> dict[str, Voice]:
+def voices(packs: list, local: dict) -> dict[str, Voice]:
+    """packs は config.Pack の配列。"""
     all_engines = engine_table(local)
     out: dict[str, Voice] = {}
-    for d, meta in packs:
-        pack = meta.get("name") or d.name
-        for ch, entry in _entries(meta.get("characters"), f"パック {pack} の pack.json"):
+    for pk in packs:
+        pack = pk.name
+        for ch, entry in _entries(pk.data.get("characters"), f"パック {pack} の pack.json"):
             where = f"パック {pack} の characters.{ch}"
             if not isinstance(entry, dict) or "voice" not in entry:
                 raise VoiceError(f"{where} に voice がありません")

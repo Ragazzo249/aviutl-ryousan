@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from . import audio, aup2, aviutl
+from . import audio, aup2, aviutl, export_log
 from .errors import RyousanError
 from .mcp import McpClient, McpError
 
@@ -244,6 +244,9 @@ def export(path: Path, out: Path | None = None, scene_name: str | None = None, p
                         f.close()
             proc.close()
         os.replace(part, out)
+    note = export_log.append(out, t.path, export_log.sha256(t.path), "src.export")
+    if note:
+        progress(note)
     return Report(out, t.frames, float(t.frames / t.rate), inspect(out, t, ffprobe, ffmpeg))
 
 

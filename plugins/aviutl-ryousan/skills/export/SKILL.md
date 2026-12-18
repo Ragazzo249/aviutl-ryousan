@@ -7,18 +7,19 @@ description: 組み直した AviUtl ExEdit2 の .aup2 を mp4 に書き出して
 
 ## 決まり（Claude 向け）
 
-- コマンドは **PowerShell ツール**で流す。`PYTHONDONTWRITEBYTECODE=1` を付ける。Python は setup で決めた「PC の Python」（`py -3.12` か `python`）。
+- コマンドは **PowerShell ツール**で流す。`PYTHONDONTWRITEBYTECODE=1` を付ける。Python は setup が作った venv（`${CLAUDE_PLUGIN_DATA}/venv`）のもの。
 - 書き出しは、こちらが起動した AviUtl2 だけを使う。利用者が開いている AviUtl2 は閉じない・触らない。
 - 書き出しには数分かかる（37 秒のショートで 2 分ほど）。始める前に、時間がかかることを一言伝える。
 
 ## 1. 書き出す
 
 ```powershell
-$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:PYTHONDONTWRITEBYTECODE = "1"
-Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { py -3.12 -m src.export "<組み直した .aup2>" } finally { Pop-Location }; "rc=$LASTEXITCODE"
+$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:CLAUDE_PLUGIN_DATA = "${CLAUDE_PLUGIN_DATA}"; $env:PYTHONDONTWRITEBYTECODE = "1"
+Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" -m src.export "<組み直した .aup2>" } finally { Pop-Location }; "rc=$LASTEXITCODE"
 ```
 
 - 進み具合（`音声を混ぜた`・`AviUtl2 で開いた`・`10%`…）は標準エラーに出る。最後に検査の表が出る。
+- 書き出した mp4 は、作業フォルダの `_out/書き出しの記録.jsonl` に記録される（投稿のあとの片づけが、プラグインの書き出した mp4 を見分けるのに使う）。
 - 出力先は、組み直したときに決めた `out/<名前>.mp4`。別の場所にするなら `-o <出力.mp4>`。
 - `rc=0`: 検査がすべて OK。`rc=1`: エラーか、検査に NG がある。
 
@@ -47,3 +48,4 @@ ffmpeg -v error -y -i "<mp4>" -vf "fps=1/3,scale=180:-1,tile=7x2" -frames:v 1 "<
 2. 検査の表。
 3. 目で見て気づいたこと。
 4. 「再生して、声と音量を確かめてください」と頼む。
+5. 投稿の設定が「投稿しない」でなければ、続けて upload スキルで投稿する（量産の終わりから来たとき）。
