@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import aviutl, config
+from .voice import voices
+from .voice.engines import aquestalk_presets, ping
 from .errors import RyousanError
 
 OK, WARN, NG = "OK", "注意", "NG"
@@ -124,11 +126,52 @@ def check_tools() -> list[Row]:
     return rows
 
 
+def check_voices(ws: Path | None, pk: Path | None) -> list[Row]:
+    if ws is None or pk is None:
+        return [Row("キャラの声", NG, "作業フォルダか素材パックのフォルダが未設定", "上の設定を直す")]
+    try:
+        vs = voices(config.packs(pk), config.local_voices(ws))
+    except RyousanError as e:
+        return [Row("キャラの声", NG, str(e), "pack.json か作業フォルダの voices.json を直す")]
+    if not vs:
+        return [Row("キャラの声", WARN, "声の決まったキャラがいない",
+                    "パックの pack.json か作業フォルダの voices.json の characters に書く")]
+    rows = []
+    used: dict[str, list] = {}
+    for v in vs.values():
+        used.setdefault(v.engine_name, []).append(v)
+    for name, vlist in used.items():
+        e = vlist[0].engine
+        chars = "・".join(v.character for v in vlist)
+        ok, detail = ping(name, e)
+        if not ok:
+            fix = {"voicevox": f"{name} を起動する（URL を変えたなら voices.json の engines.{name}.url）",
+                   "aquestalk": "設定の aquestalk_player_exe に AquesTalkPlayer.exe の場所を入れる",
+                   "command": f"voices.json の engines.{name}.command を直す"}[e["type"]]
+            rows.append(Row(f"声のソフト（{name}）", NG, f"{chars} が使う。{detail}", fix))
+            continue
+        if e["type"] == "aquestalk":
+            presets = aquestalk_presets(e)
+            missing = [v.spec["preset"] for v in vlist if presets is not None and v.spec["preset"] not in presets]
+            if missing:
+                rows.append(Row(f"声のソフト（{name}）", NG, f"プリセットが無い: {', '.join(missing)}",
+                                "AquesTalkPlayer でプリセットを作るか、名前を直す"))
+                continue
+            detail += "。収益化・団体での利用には AquesTalk の商用ライセンスが要る"
+        rows.append(Row(f"声のソフト（{name}）", OK, f"{chars} が使う。{detail}"))
+    no_credit = [v.character for v in vs.values() if v.type == "voicevox" and not v.credit]
+    if no_credit:
+        rows.append(Row("声のクレジット", WARN, f"クレジットが無い: {'・'.join(no_credit)}",
+                        "characters の credit に表記を書く（例: VOICEVOX:ずんだもん）"))
+    return rows
+
+
 def run() -> list[Row]:
     rows = [check_python()]
-    dir_rows, _ws, pk = check_dirs()
+    dir_rows, ws, pk = check_dirs()
     rows += dir_rows
     rows += check_packs(pk)
+    rows += check_voices(ws, pk)
     rows += check_aviutl()
     rows += check_mcp()
     rows += check_tools()

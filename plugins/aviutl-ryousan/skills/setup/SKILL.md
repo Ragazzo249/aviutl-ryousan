@@ -1,6 +1,6 @@
 ---
 name: setup
-description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。Python の確認、設定（作業フォルダ・素材パックのフォルダ）、素材パック、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe を確かめ、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」で使う。
+description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。Python の確認、設定（作業フォルダ・素材パックのフォルダ・AquesTalkPlayer の場所）、素材パック、キャラの声と声のソフト（VOICEVOX・AivisSpeech・AquesTalkPlayer など）、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe を確かめ、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」で使う。
 ---
 
 # setup（初期設定と点検）
@@ -21,6 +21,7 @@ description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期�
 | 作業フォルダ（workspace_dir） | `${user_config.workspace_dir}` |
 | 素材パックのフォルダ（packs_dir） | `${user_config.packs_dir}` |
 | AviUtl ExEdit2 の本体（aviutl2_exe、任意） | `${user_config.aviutl2_exe}` |
+| AquesTalkPlayer の本体（aquestalk_player_exe、任意） | `${user_config.aquestalk_player_exe}` |
 
 値が `${user_config.<項目名>}` の形のままのものは未設定。2〜4 は続けてよい（3 の表で NG になる）。報告で次を案内する:
 
@@ -29,6 +30,7 @@ description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期�
 - 作業フォルダ: 台本・声・出力を置く自分のフォルダ。素材パックのフォルダと同じ・パックの中にはしない。
 - 素材パックのフォルダ: `pack.json` を持つパックを入れたフォルダ（パックの 1 つ上）。
 - AviUtl ExEdit2 の本体は普通は空でよい（`C:\Program Files\AviUtl2\aviutl2.exe` などを探す）。3 の表で見つからないときだけ入れる。
+- AquesTalkPlayer の本体は、ゆっくりの声（`aquestalk`）を使うキャラがいるときだけ要る。
 
 ## 2. Python を確かめる
 
@@ -46,11 +48,16 @@ python --version; "rc=$LASTEXITCODE"
 ## 3. 点検を流す
 
 ```powershell
-$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:PYTHONDONTWRITEBYTECODE = "1"
+$env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:CLAUDE_PLUGIN_OPTION_PACKS_DIR = "${user_config.packs_dir}"; $env:CLAUDE_PLUGIN_OPTION_AVIUTL2_EXE = "${user_config.aviutl2_exe}"; $env:CLAUDE_PLUGIN_OPTION_AQUESTALK_PLAYER_EXE = "${user_config.aquestalk_player_exe}"; $env:PYTHONDONTWRITEBYTECODE = "1"
 Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { py -3.12 -m src.doctor } finally { Pop-Location }; "rc=$LASTEXITCODE"
 ```
 
 出力は `| 項目 | 結果 | 中身 | 直し方 |` の表と `NG n 件・注意 m 件`。`rc=1` は NG があるという意味（点検は最後まで済んでいる）。
+
+- 「声のソフト（voicevox）」などが NG で「つながりません」なら、そのソフト（VOICEVOX・AivisSpeech）を起動してもらってから 3 を流し直す。量産のたびに起動しておく必要がある。
+- 「キャラの声」が NG なら、中身のメッセージに従って `pack.json` か作業フォルダの `voices.json` を直す。書き方は README の「キャラの声の決め方」。
+- 「声の決まったキャラがいない」は注意。パックを受け取るか、`voices.json` に書くまで量産できない。
+- 声を確かめたいと言われたら、同じ環境変数のまま `py -3.12 -m src.voices list`（一覧）・`py -3.12 -m src.voices say <キャラ> <文>`（試しに作った wav の場所と長さを出す）を流す。
 
 ## 4. AviUtl2 MCP を確かめる（必須。決定 P8）
 
