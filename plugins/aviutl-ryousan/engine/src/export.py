@@ -176,6 +176,26 @@ def inspect(mp4: Path, t: Target, ffprobe: str = "ffprobe", ffmpeg: str = "ffmpe
     return checks
 
 
+def _stderr(enc: subprocess.Popen) -> str:
+    try:
+        return enc.stderr.read().decode("utf-8", "replace").strip()[-300:]
+    except (OSError, ValueError):
+        return "（ffmpeg のエラーを読めません）"
+
+
+def _stop(enc: subprocess.Popen) -> None:
+    """ffmpeg を止めて、パイプを閉じる。閉じるときのエラー（止めたあとのパイプなど）で元のエラーを隠さない。"""
+    if enc.poll() is None:
+        enc.kill()
+    enc.wait()
+    for f in (enc.stdin, enc.stderr):
+        try:
+            if not f.closed:
+                f.close()
+        except OSError:
+            pass
+
+
 def export(path: Path, out: Path | None = None, scene_name: str | None = None, progress=print,
            launcher=None, client_factory=None) -> Report:
     t = target(path, scene_name)
@@ -207,41 +227,34 @@ def export(path: Path, out: Path | None = None, scene_name: str | None = None, p
         proc = launcher()
         enc = None
         try:
-            with client_factory() as client:
-                inst, current = wait_instance(client, proc.pid, t.path)
-                if current != t.scene:
-                    # 描画は表に出ているシーンにしか効かない
-                    client.call("aviutl_open_scene", {"instanceId": inst, "sceneId": t.scene})
-                progress(f"AviUtl2 で開いた。{t.frames} フレームを描く")
-                enc = encoder(t, wav, part, ffmpeg)
-                started, step = time.monotonic(), max(1, t.frames // 10)
-                for f in range(t.frames):
-                    png = render_frame(client, inst, t, f)
-                    try:
-                        enc.stdin.write(png)
-                    except OSError as e:
-                        raise ExportError("ffmpeg が止まりました: "
-                                          + enc.stderr.read().decode("utf-8", "replace").strip()[-300:]) from e
-                    if (f + 1) % step == 0:
-                        progress(f"{(f + 1) * 100 // t.frames}%（{time.monotonic() - started:.0f} 秒）")
-                enc.stdin.close()
-                if enc.wait() != 0:
-                    raise ExportError("ffmpeg の書き出しが失敗しました: "
-                                      + enc.stderr.read().decode("utf-8", "replace").strip()[-300:])
+            try:
+                with client_factory() as client:
+                    inst, current = wait_instance(client, proc.pid, t.path)
+                    if current != t.scene:
+                        # 描画は表に出ているシーンにしか効かない
+                        client.call("aviutl_open_scene", {"instanceId": inst, "sceneId": t.scene})
+                    progress(f"AviUtl2 で開いた。{t.frames} フレームを描く")
+                    enc = encoder(t, wav, part, ffmpeg)
+                    started, step = time.monotonic(), max(1, t.frames // 10)
+                    for f in range(t.frames):
+                        png = render_frame(client, inst, t, f)
+                        try:
+                            enc.stdin.write(png)
+                        except OSError as err:
+                            raise ExportError("ffmpeg が止まりました: " + _stderr(enc)) from err
+                        if (f + 1) % step == 0:
+                            progress(f"{(f + 1) * 100 // t.frames}%（{time.monotonic() - started:.0f} 秒）")
+                    enc.stdin.close()
+                    if enc.wait() != 0:
+                        raise ExportError("ffmpeg の書き出しが失敗しました: " + _stderr(enc))
+            finally:
+                if enc:
+                    _stop(enc)
         except BaseException:
-            if enc and enc.poll() is None:
-                enc.kill()
-                enc.wait()
             part.unlink(missing_ok=True)
             raise
         finally:
-            if enc:
-                if enc.poll() is None:
-                    enc.kill()
-                enc.wait()
-                for f in (enc.stdin, enc.stderr):
-                    if not f.closed:
-                        f.close()
+            # 起動した AviUtl2 は、どこで失敗しても閉じる
             proc.close()
         os.replace(part, out)
     note = export_log.append(out, t.path, export_log.sha256(t.path), "src.export")

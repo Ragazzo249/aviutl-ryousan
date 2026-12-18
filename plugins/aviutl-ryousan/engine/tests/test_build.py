@@ -73,6 +73,18 @@ class Aup2Test(EnvCase):
         self.assertEqual(doc.layer_names(1)[10], "声:れいむ")
         self.assertEqual(objs[0].frames, [0, 299])
 
+    def test_save_renumbers_objects_without_gaps(self):
+        doc = aup2.loads(parent_text())
+        for s in doc.sections:
+            if s.name in ("1", "1.0", "1.1"):
+                s.name = {"1": "30", "1.0": "30.0", "1.1": "30.1"}[s.name]
+        out = self.root / "gap.aup2"
+        aup2.save(doc, out)
+        names = [s.name for s in aup2.load(out).sections if aup2.OBJECT_RE.fullmatch(s.name)]
+        self.assertEqual(names, [str(i) for i in range(len(names))])
+        again = aup2.load(out)
+        self.assertEqual(again.objects(1)[1].effects[0].get("ファイル"), "C:\\v\\a.wav")
+
     def test_not_aup2(self):
         with self.assertRaises(Aup2Error):
             aup2.loads("hello\n[x]\n")

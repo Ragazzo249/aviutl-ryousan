@@ -54,7 +54,7 @@ def parent_text(pack: Path) -> str:
     lines = ["[project]", "version=2011801", "file=C:\\old.aup2", "display.scene=1",
              "[scene.0]", "scene=0", "name=Root", "video.rate=30", "video.scale=1",
              "[scene.1]", "scene=1", "name=本編", "video.width=1080", "video.height=1920",
-             "video.rate=30", "video.scale=1", "audio.rate=44100"]
+             "video.rate=30", "video.scale=1", "audio.rate=44100", "output.file=C:\\old\\a.mp4"]
     lines += obj(0, 1, 0, 29, audio(pack / "parent" / "v1.wav"))
     lines += obj(1, 2, 0, 39, text("いち"))
     lines += obj(2, 1, 40, 69, audio(pack / "parent" / "v2.wav"))
