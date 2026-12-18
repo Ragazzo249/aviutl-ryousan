@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.3.0（2026-12-18）
+
+- 台本から親の `.aup2` を組み直す（`python -m src.build`、決定 P13〜P15）: 行ごとの声を作り、字幕を差し替え、声の長さに合わせて後ろをずらす。長い字幕は幅に収める。
+- 親の台詞の一覧（`python -m src.lines`）。
+
 ## 0.2.0（2026-12-18）
 
 - キャラごとの声の切り替え（決定 P10〜P12）: VOICEVOX 互換（VOICEVOX・AivisSpeech）・ゆっくり（AquesTalkPlayer）・任意のコマンド。パックの `pack.json` と作業フォルダの `voices.json` で決め、`python -m src.voices` で一覧と試しの読み上げ。
