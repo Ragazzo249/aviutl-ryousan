@@ -74,6 +74,7 @@ Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { & "${CLAUDE_PLUGIN_DATA}/ven
 - 「声のソフト（voicevox）」などが NG で「つながりません」なら、そのソフト（VOICEVOX・AivisSpeech）を起動してもらってから 4 を流し直す。量産のたびに起動しておく必要がある。
 - 「キャラの声」が NG なら、中身のメッセージに従って `pack.json` か作業フォルダの `voices.json` を直す。書き方は README の「キャラの声の決め方」。
 - 「声の決まったキャラがいない」は注意。パックを受け取るか、`voices.json` に書くまで量産できない。
+- 「Gemini（agy。任意。参考ショートの判定）」は agy が PATH か `%LOCALAPPDATA%\agy\bin` にあれば OK。注意でも量産はできる（reference スキルは判定を飛ばして伸びの順で候補を出す）。setup では agy を入れない。
 - 声を確かめたいと言われたら、`<エンジン> = -m src.voices list`（一覧）・`-m src.voices say <キャラ> <文>`（試しに作った wav の場所と長さを出す）を流す。
 
 ### 4-1. AviUtl2 MCP を確かめる（必須。決定 P8）
