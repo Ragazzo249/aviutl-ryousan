@@ -1,5 +1,6 @@
 {
   "workspace_dir": "C:/path/to/workspace",
   "packs_dir": "C:/path/to/packs",
-  "aviutl2_exe": ""
+  "aviutl2_exe": "",
+  "aquestalk_player_exe": ""
 }
