@@ -132,6 +132,21 @@ class Document:
                 out[int(s.require("layer", "レイヤー"))] = s.get("name") or ""
         return out
 
+    def renumber(self) -> None:
+        """オブジェクトの番号を 0 から詰め直す（効果の節も合わせる）。AviUtl2 は番号が飛んだファイルも開くが、
+        描画できなくなる（調べた結果。決定 P23）。"""
+        ids = [s.name for s in self.sections if OBJECT_RE.fullmatch(s.name)]
+        new = {old: str(i) for i, old in enumerate(ids)}
+        if all(k == v for k, v in new.items()):
+            return
+        for s in self.sections:
+            if OBJECT_RE.fullmatch(s.name):
+                s.name = new[s.name]
+            else:
+                m = EFFECT_RE.fullmatch(s.name)
+                if m and m.group(1) in new:
+                    s.name = f"{new[m.group(1)]}.{m.group(2)}"
+
     def dumps(self) -> str:
         lines = []
         for s in self.sections:
@@ -180,6 +195,7 @@ def load(path: Path) -> Document:
 def save(doc: Document, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.section("project").set("file", str(path.resolve()))
+    doc.renumber()
     path.write_bytes(doc.dumps().encode("utf-8"))
 
 

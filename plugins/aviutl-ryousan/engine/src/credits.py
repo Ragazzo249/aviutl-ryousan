@@ -42,7 +42,10 @@ def is_under(p: str, root: str) -> bool:
 
 def files_of(path: Path) -> list[str]:
     """.aup2 のすべてのシーンのオブジェクトが参照するファイル（出てきた順・重なり無し）。"""
-    doc = aup2.load(path)
+    return files_of_doc(aup2.load(path))
+
+
+def files_of_doc(doc: aup2.Document) -> list[str]:
     out: list[str] = []
     for o in doc.objects():
         for e in o.effects:

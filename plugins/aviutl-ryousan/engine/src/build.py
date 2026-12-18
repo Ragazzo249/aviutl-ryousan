@@ -4,12 +4,14 @@
 
 台本:
   {
+    "format": "<登録したフォーマットの名前か別名>",   （parent の代わりに。決定 P21）
     "parent": "<親の .aup2。台本からの相対でもよい>",
     "scene": "<シーンの名前（声のレイヤーのあるシーンが 1 つなら省く）>",
     "name": "<出力の名前（省けば台本のファイル名）>",
     "lines": [ {"text": "<字幕>", "read": "<読み（省けば字幕）>"}, ... ]
   }
 lines は親の台詞（声）と同じ数・同じ順。字幕が 2 つ以上ある行は "captions": ["…", "…"] で書く。
+フォーマットで固定（fixed）の行は、null か {} にすると親の文のまま使う（違う文を書くと止める）。
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import aup2, config, parent as parent_mod, timewarp
+from . import aup2, config, formats, parent as parent_mod, timewarp
 from .errors import RyousanError
 from .voice import Voice, voices as resolve_voices
 from .voice.synth import line_wav
@@ -52,9 +54,28 @@ def load_script(path: Path) -> dict:
     s = config.load_json(path, "台本")
     if not isinstance(s.get("lines"), list) or not s["lines"]:
         raise BuildError(f"台本に lines（台詞の配列）がありません: {path}")
-    if not isinstance(s.get("parent"), str):
-        raise BuildError(f"台本に parent（親の .aup2）がありません: {path}")
+    if not isinstance(s.get("parent"), str) and not isinstance(s.get("format"), str):
+        raise BuildError(f"台本に format（フォーマットの名前）か parent（親の .aup2）がありません: {path}")
     return s
+
+
+def _fill_fixed(entries: list, fmt: formats.Format) -> list:
+    specs = fmt.lines
+    if specs and len(specs) != len(entries):
+        return entries  # 数の違いは親の台詞の数と比べて止める
+    out = []
+    for i, (e, spec) in enumerate(zip(entries, specs or [None] * len(entries))):
+        if spec and spec.get("fixed"):
+            fixed = {"text": spec.get("parent_text") or "", "read": spec.get("parent_reading") or ""}
+            if e in (None, {}):
+                e = fixed
+            elif isinstance(e, dict) and e.get("text") not in (None, fixed["text"]):
+                raise BuildError(f"{i + 1} 行目はフォーマット {fmt.name} で固定の行です（{spec.get('note') or '変えない'}）。"
+                                 f"親の文「{fixed['text']}」のままにするか、null にしてください")
+            else:
+                e = {**fixed, **{k: v for k, v in e.items() if k != "text"}}
+        out.append(e)
+    return out
 
 
 def _captions_for(i: int, entry: dict, line: parent_mod.Line) -> list[str] | None:
@@ -127,12 +148,20 @@ def fit_caption(cap, text: str, scene_width: float) -> str | None:
 
 def build(script_path: Path, out: Path | None = None) -> Result:
     script = load_script(script_path)
-    parent_path = Path(script["parent"])
-    if not parent_path.is_absolute():
-        parent_path = (script_path.parent / parent_path).resolve()
-    doc = aup2.load(parent_path)
-    p = parent_mod.read(doc, script.get("scene"), where=f"親 {parent_path.name}")
-    entries = script["lines"]
+    fmt = None
+    if isinstance(script.get("parent"), str):
+        parent_path = Path(script["parent"])
+        if not parent_path.is_absolute():
+            parent_path = (script_path.parent / parent_path).resolve()
+        doc = aup2.load(parent_path)
+        formats.expand_doc(doc, None)
+    else:
+        fmt = formats.find(script["format"])
+        parent_path = fmt.parent
+        doc = formats.load_parent(fmt)
+    p = parent_mod.read(doc, script.get("scene") or (fmt.data.get("scene") if fmt else None),
+                        where=f"親 {parent_path.name}")
+    entries = _fill_fixed(script["lines"], fmt) if fmt else script["lines"]
     if len(entries) != len(p.lines):
         raise BuildError(f"台本の行の数（{len(entries)}）が親の台詞の数（{len(p.lines)}）と違います。"
                          "`python -m src.lines <親>` で親の台詞を確かめてください")
@@ -186,8 +215,12 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     # 開いたときに、組み直したシーンが表に出るように（書き出しはこのシーンを描く）
     doc.section("project").set("display.scene", str(p.scene))
     aup2.save(doc, out)
-    _work_record(name, out, parent_path, script_path, script.get("format"))
-    return Result(out, mp4, rows, notes, old_end + 1, max(o.end for o in objects) + 1, p.fps)
+    new_frames = max(o.end for o in objects) + 1
+    limit = fmt.data.get("max_sec") if fmt else None
+    if isinstance(limit, (int, float)) and new_frames / p.fps > limit:
+        notes.append(f"長さが {new_frames / p.fps:.1f} 秒で、フォーマット {fmt.name} の上限 {limit:g} 秒を超えています。台詞を短くしてください")
+    _work_record(name, out, parent_path, script_path, fmt.name if fmt else script.get("format"))
+    return Result(out, mp4, rows, notes, old_end + 1, new_frames, p.fps)
 
 
 def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt) -> None:
