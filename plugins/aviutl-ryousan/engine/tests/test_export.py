@@ -1,6 +1,8 @@
 import math
 import shutil
 import struct
+import subprocess
+import threading
 import unittest
 import wave
 import zlib
@@ -175,6 +177,68 @@ class ExportTest(EnvCase):
         self.assertIn(("aviutl_open_scene", {"instanceId": "mine", "sceneId": 1}), client.calls)
         self.assertFalse(list(self.root.glob("*.part.mp4")))
         self.assertIn("| フレーム数 | OK | 45（シーンは 45） |", export.render_report(r))
+
+    def _fleet(self, project, fail_at=None):
+        """AviUtl2 を何個でも起動できる偽物。絵の明るさがフレームの番号になる。"""
+        procs, lock = [], threading.Lock()
+        local = threading.local()
+
+        class Proc:
+            def __init__(self):
+                with lock:
+                    self.pid, self.closed = 100 + len(procs), False
+                    procs.append(self)
+                local.pid = self.pid
+
+            def close(self):
+                self.closed = True
+
+        class Client(FakeClient):
+            def call(self, tool, args=None):
+                if tool == "aviutl_render_preview":
+                    f = args["frame"] - 1
+                    if f == fail_at:
+                        raise McpError("aviutl_render_preview: 描けない")
+                    return {"width": W, "height": H}, [png(W, H, (40 + 2 * f,) * 3)]
+                return super().call(tool, args)
+        return procs, Proc, lambda: Client(local.pid, project)
+
+    def _project(self, frames):
+        a = self.root / "a.wav"
+        sine_wav(a, 1.0)
+        p = self.root / "short.aup2"
+        p.write_bytes(scene_doc(audio_obj(1, 1, 0, 29, a) + text_obj(2, 2, 0, frames - 1)).encode("utf-8"))
+        return p
+
+    def test_parallel_export_keeps_the_order_of_frames(self):
+        p = self._project(100)
+        procs, launcher, client = self._fleet(p.resolve())
+        r = export.export(p, progress=lambda s: None, launcher=launcher, client_factory=client, workers=3)
+        self.assertTrue(r.ok, r.checks)
+        self.assertEqual((len(procs), all(x.closed for x in procs)), (3, True))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(r.mp4), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                             capture_output=True, check=True).stdout
+        means = [sum(raw[i:i + W * H]) / (W * H) for i in range(0, len(raw), W * H)]
+        self.assertEqual(len(means), 100)
+        off = [f for f, m in enumerate(means) if abs(m - (40 + 2 * f)) >= 1.5]
+        self.assertEqual(off, [])  # 1 枚も抜けず、入れ替わらない
+
+    def test_one_failure_closes_every_aviutl(self):
+        p = self._project(90)
+        procs, launcher, client = self._fleet(p.resolve(), fail_at=70)
+        with self.assertRaisesRegex(McpError, "描けない"):
+            export.export(p, progress=lambda s: None, launcher=launcher, client_factory=client, workers=3)
+        self.assertEqual((len(procs), all(x.closed for x in procs)), (3, True))
+        self.assertFalse(p.with_suffix(".mp4").exists() or list(self.root.glob("*.part.mp4")))
+
+    def test_worker_count_follows_the_pc(self):
+        self.assertEqual(export.worker_count(3249, 14.0, 16), 3)
+        self.assertEqual(export.worker_count(3249, 7.5, 16), 2)   # 空きメモリが少ない
+        self.assertEqual(export.worker_count(3249, 1.0, 16), 1)
+        self.assertEqual(export.worker_count(3249, 14.0, 4), 1)   # CPU が少ない
+        self.assertEqual(export.worker_count(200, 14.0, 16), 1)   # 短い動画
+        self.assertEqual(export.worker_count(3249, None, None), 1)
+        self.assertEqual([len(r) for r in export.ranges(10, 3)], [3, 3, 4])
 
     def test_wrong_size_stops_and_closes(self):
         a = self.root / "a.wav"

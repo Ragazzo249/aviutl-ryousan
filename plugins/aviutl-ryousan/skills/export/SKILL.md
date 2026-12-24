@@ -9,7 +9,8 @@ description: 組み直した AviUtl ExEdit2 の .aup2 を mp4 に書き出して
 
 - コマンドは **PowerShell ツール**で流す。`PYTHONDONTWRITEBYTECODE=1` を付ける。Python は setup が作った venv（`${CLAUDE_PLUGIN_DATA}/venv`）のもの。
 - 書き出しは、こちらが起動した AviUtl2 だけを使う。利用者が開いている AviUtl2 は閉じない・触らない。
-- 書き出しには数分かかる（37 秒のショートで 2 分ほど）。始める前に、時間がかかることを一言伝える。
+- 書き出しには数分かかる（54 秒・60 fps のショートで 5 分ほど）。始める前に、時間がかかることと、**書き出し用の AviUtl2 が最大 3 つ開くが閉じないでほしい**ことを一言伝える。
+- 2 分で時間切れになるので、必ず `run_in_background: true` で流し、終わりの知らせを待つ（待つ間に同じコマンドを流し直さない。途中で止めると AviUtl2 が開いたまま残ることがある）。
 
 ## 1. 書き出す
 
@@ -18,9 +19,10 @@ $env:CLAUDE_PLUGIN_OPTION_WORKSPACE_DIR = "${user_config.workspace_dir}"; $env:C
 Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" -m src.export "<組み直した .aup2>" } finally { Pop-Location }; "rc=$LASTEXITCODE"
 ```
 
-- 進み具合（`音声を混ぜた`・`AviUtl2 で開いた`・`10%`…）は標準エラーに出る。最後に検査の表が出る。
+- 進み具合（`音声を混ぜた`・`AviUtl2 を 3 つ開いた`・`9%`…）は標準エラーに出る。最後に検査の表が出る。
 - 書き出した mp4 は、作業フォルダの `_out/書き出しの記録.jsonl` に記録される（投稿のあとの片づけが、プラグインの書き出した mp4 を見分けるのに使う）。
 - 出力先は、組み直したときに決めた `out/<名前>.mp4`。別の場所にするなら `-o <出力.mp4>`。
+- 同時に開く AviUtl2 の数は、PC の空きに合わせて 1〜3 で決まる（決定 P35）。書き出し中にほかの作業が重いと言われたら `--workers 1` を付ける（時間は 1.6 倍ほどになる）。
 - `rc=0`: 検査がすべて OK。`rc=1`: エラーか、検査に NG がある。
 
 ## 2. よくあるエラー
@@ -37,7 +39,7 @@ Push-Location "${CLAUDE_PLUGIN_ROOT}/engine"; try { & "${CLAUDE_PLUGIN_DATA}/ven
 検査が OK でも、絵は目で見る。3 秒ごとのコマを 1 枚に並べ、Read ツールで見る:
 
 ```powershell
-ffmpeg -v error -y -i "<mp4>" -vf "fps=1/3,scale=180:-1,tile=7x2" -frames:v 1 "<作業フォルダ>/_out/sheet.png"; "rc=$LASTEXITCODE"
+ffmpeg -v error -y -i "<mp4>" -vf "fps=1/3,scale=180:-1,tile=7x3" -frames:v 1 "<作業フォルダ>/_out/sheet.png"; "rc=$LASTEXITCODE"
 ```
 
 字幕のはみ出し・重なり、黒い画面（背景の素材が無い）が無いかを見る。音は聞けないので、**利用者に mp4 を再生して聞いてもらう**（声の読み間違い・音量のつり合い）。
