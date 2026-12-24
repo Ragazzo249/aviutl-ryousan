@@ -133,7 +133,8 @@ def filter_graph(segs: list[Segment], total: float, rate: int) -> str:
             f.append(f"pan=stereo|c0={left:.6f}*c0|c1={right:.6f}*c1")
         ms = int(round(s.start * 1000))
         if ms:
-            f.append(f"adelay={ms}:all=1")
+            # 素材の途中から使うと adelay が時刻の無いフレームを出し、後ろの apad・atrim が音を捨てるので、時刻を振り直す
+            f += [f"adelay={ms}:all=1", "asetpts=N/SR/TB"]
         f += [f"volume={g:.6f}:enable='between(t,{a:.6f},{b:.6f})'" for a, b, g in s.windows]
         chains.append(f"[{i}:a]{','.join(f)}[a{i}]")
         labels.append(f"[a{i}]")
