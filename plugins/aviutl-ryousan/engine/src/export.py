@@ -1,8 +1,9 @@
 """組み直した `.aup2` を mp4 に書き出して検査する（決定 P8・P16・P17）。
 
-使い方: python -m src.export <組み直した>.aup2 [-o <出力.mp4>] [--scene <シーン名>] [--json]
+使い方: python -m src.export <組み直した>.aup2 [-o <出力.mp4>] [--scene <シーン名>] [--workers <数>] [--json]
 
-書き出し専用の AviUtl2 を起動してファイルを開き、AviUtl2 MCP で全フレームを描いて ffmpeg に流す。
+書き出し専用の AviUtl2 を起動してファイルを開き、AviUtl2 MCP で全フレームを描いて ffmpeg に流す。長い動画は区間に分け、
+AviUtl2 を最大 3 つ同時に動かす（決定 P35）。
 利用者が開いている AviUtl2 には触らない。音声は .aup2 から ffmpeg で混ぜる（src.audio）。
 """
 from __future__ import annotations
@@ -14,7 +15,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -25,6 +28,12 @@ from .mcp import McpClient, McpError
 
 READY_TIMEOUT = 90
 BUSY_RETRIES = 10
+# 同時に動かす AviUtl2 の数（決定 P35）。1 つで、メモリを 2 GB ほど使う（AviUtl2・MCP のサーバー）
+MAX_WORKERS = 3
+MIN_FRAMES = 300
+CPUS_PER_WORKER = 4
+GB_PER_WORKER = 2.5
+KEEP_FREE_GB = 2.0
 
 
 class ExportError(RyousanError):
@@ -139,13 +148,48 @@ def render_frame(client: McpClient, inst: str, t: Target, frame: int) -> bytes:
     raise ExportError("描画が混んでいて進みません")
 
 
-def encoder(t: Target, audio_wav: Path, out: Path, ffmpeg: str) -> subprocess.Popen:
+def encoder(t: Target, out: Path, ffmpeg: str) -> subprocess.Popen:
+    """1 区間の映像だけの mp4。どの区間も同じ設定にし、あとで符号化し直さずにつなぐ。"""
     rate = f"{t.rate.numerator}/{t.rate.denominator}"
     args = [ffmpeg, "-v", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", rate, "-i", "-",
-            "-i", str(audio_wav), "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", rate,
-            "-c:a", "aac", "-b:a", "192k", "-t", f"{t.frames / t.rate:.6f}", "-movflags", "+faststart", str(out)]
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", rate, str(out)]
     return subprocess.Popen(args, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def join(t: Target, segments: list[Path], audio_wav: Path, out: Path, ffmpeg: str) -> None:
+    listing = segments[0].with_name("segments.txt")
+    listing.write_text("".join(f"file '{p.name}'\n" for p in segments), encoding="utf-8")
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(audio_wav),
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                        "-t", f"{t.frames / t.rate:.6f}", "-movflags", "+faststart", str(out)],
+                       capture_output=True, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise ExportError("映像と音声をつなげません: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+
+
+def free_memory_gb() -> float | None:
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "avail", "total_page", "avail_page", "total_virtual", "avail_virtual", "ext")]
+    st = Status(length=ctypes.sizeof(Status))
+    return st.avail / 1024 ** 3 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+
+
+def worker_count(frames: int, memory_gb: float | None, cpus: int | None) -> int:
+    """同時に動かす AviUtl2 の数。短い動画・空きメモリや CPU の少ない PC では減らす。"""
+    n = min(MAX_WORKERS, frames // MIN_FRAMES, (cpus or 1) // CPUS_PER_WORKER)
+    if memory_gb is not None:
+        n = min(n, int((memory_gb - KEEP_FREE_GB) // GB_PER_WORKER))
+    return max(1, n)
+
+
+def ranges(frames: int, n: int) -> list[range]:
+    cuts = [frames * i // n for i in range(n + 1)]
+    return [range(a, b) for a, b in zip(cuts, cuts[1:])]
 
 
 def inspect(mp4: Path, t: Target, ffprobe: str = "ffprobe", ffmpeg: str = "ffmpeg") -> list[tuple[str, bool, str]]:
@@ -196,8 +240,78 @@ def _stop(enc: subprocess.Popen) -> None:
             pass
 
 
+def _render_range(t: Target, frames: range, part: Path, ffmpeg: str, launcher, client_factory, stop: threading.Event,
+                  opened, tick) -> None:
+    """書き出し専用の AviUtl2 を 1 つ起動し、frames を描いて part に書く。"""
+    proc = launcher()
+    enc = None
+    try:
+        with client_factory() as client:
+            inst, current = wait_instance(client, proc.pid, t.path)
+            if current != t.scene:
+                # 描画は表に出ているシーンにしか効かない
+                client.call("aviutl_open_scene", {"instanceId": inst, "sceneId": t.scene})
+            opened()
+            enc = encoder(t, part, ffmpeg)
+            for f in frames:
+                if stop.is_set():
+                    return
+                png = render_frame(client, inst, t, f)
+                try:
+                    enc.stdin.write(png)
+                except OSError as err:
+                    raise ExportError("ffmpeg が止まりました: " + _stderr(enc)) from err
+                tick()
+            enc.stdin.close()
+            if enc.wait() != 0:
+                raise ExportError("ffmpeg の書き出しが失敗しました: " + _stderr(enc))
+    finally:
+        if enc:
+            _stop(enc)
+        # 起動した AviUtl2 は、どこで失敗しても閉じる
+        proc.close()
+
+
+def _render_all(t: Target, folder: Path, ffmpeg: str, launcher, client_factory, workers: int, progress) -> list[Path]:
+    """全フレームを区間に分けて同時に描く。1 つでも失敗したら、ほかも止めて最初のエラーを上げる。"""
+    parts = [(r, folder / f"seg{i:02d}.mp4") for i, r in enumerate(ranges(t.frames, workers))]
+    stop, lock = threading.Event(), threading.Lock()
+    done, n_open, step, started = 0, 0, max(1, t.frames // 10), time.monotonic()
+
+    def opened():
+        nonlocal n_open, started
+        with lock:
+            n_open += 1
+            if n_open == len(parts):
+                started = time.monotonic()
+                progress(f"AviUtl2 を {len(parts)} つ開いた。{t.frames} フレームを描く")
+
+    def tick():
+        nonlocal done
+        with lock:
+            done += 1
+            if done % step == 0:
+                progress(f"{done * 100 // t.frames}%（{time.monotonic() - started:.0f} 秒）")
+
+    def run(part):
+        try:
+            _render_range(t, *part, ffmpeg, launcher, client_factory, stop, opened, tick)
+        except BaseException:
+            stop.set()
+            raise
+    with ThreadPoolExecutor(max_workers=len(parts)) as ex:
+        futures = [ex.submit(run, p) for p in parts]
+        try:
+            for fu in as_completed(futures):
+                fu.result()
+        except BaseException:
+            stop.set()  # 中断（Ctrl+C）でも、描いている途中の AviUtl2 を閉じさせる
+            raise
+    return [p for _, p in parts]
+
+
 def export(path: Path, out: Path | None = None, scene_name: str | None = None, progress=print,
-           launcher=None, client_factory=None) -> Report:
+           launcher=None, client_factory=None, workers: int | None = None) -> Report:
     t = target(path, scene_name)
     ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:
@@ -222,41 +336,15 @@ def export(path: Path, out: Path | None = None, scene_name: str | None = None, p
         wav = Path(td) / "audio.wav"
         audio.mix(segs, total, wav, rate, ffmpeg)
         progress(f"音声を混ぜた（{len(segs)} 本）")
-        part = out.with_name(out.stem + ".part.mp4")
         out.parent.mkdir(parents=True, exist_ok=True)
-        proc = launcher()
-        enc = None
+        workers = workers or worker_count(t.frames, free_memory_gb(), os.cpu_count())
+        segments = _render_all(t, Path(td), ffmpeg, launcher, client_factory, min(workers, t.frames), progress)
+        part = out.with_name(out.stem + ".part.mp4")
         try:
-            try:
-                with client_factory() as client:
-                    inst, current = wait_instance(client, proc.pid, t.path)
-                    if current != t.scene:
-                        # 描画は表に出ているシーンにしか効かない
-                        client.call("aviutl_open_scene", {"instanceId": inst, "sceneId": t.scene})
-                    progress(f"AviUtl2 で開いた。{t.frames} フレームを描く")
-                    enc = encoder(t, wav, part, ffmpeg)
-                    started, step = time.monotonic(), max(1, t.frames // 10)
-                    for f in range(t.frames):
-                        png = render_frame(client, inst, t, f)
-                        try:
-                            enc.stdin.write(png)
-                        except OSError as err:
-                            raise ExportError("ffmpeg が止まりました: " + _stderr(enc)) from err
-                        if (f + 1) % step == 0:
-                            progress(f"{(f + 1) * 100 // t.frames}%（{time.monotonic() - started:.0f} 秒）")
-                    enc.stdin.close()
-                    if enc.wait() != 0:
-                        raise ExportError("ffmpeg の書き出しが失敗しました: " + _stderr(enc))
-            finally:
-                if enc:
-                    _stop(enc)
-        except BaseException:
-            part.unlink(missing_ok=True)
-            raise
+            join(t, segments, wav, part, ffmpeg)
+            os.replace(part, out)
         finally:
-            # 起動した AviUtl2 は、どこで失敗しても閉じる
-            proc.close()
-        os.replace(part, out)
+            part.unlink(missing_ok=True)
     note = export_log.append(out, t.path, export_log.sha256(t.path), "src.export")
     if note:
         progress(note)
@@ -274,13 +362,15 @@ def main(argv=None) -> int:
     ap.add_argument("aup2")
     ap.add_argument("-o", "--out")
     ap.add_argument("--scene")
+    ap.add_argument("--workers", type=int, choices=range(1, MAX_WORKERS + 1),
+                    help="同時に動かす AviUtl2 の数（既定は PC の空きに合わせて 1〜3）")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         r = export(Path(a.aup2), Path(a.out) if a.out else None, a.scene,
-                   progress=lambda s: print(s, file=sys.stderr, flush=True))
+                   progress=lambda s: print(s, file=sys.stderr, flush=True), workers=a.workers)
     except RyousanError as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 1
