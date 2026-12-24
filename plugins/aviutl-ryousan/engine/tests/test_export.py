@@ -124,6 +124,21 @@ class AudioPlanTest(EnvCase):
         self.assertGreater(peak(1.05, 1.45), 10000)  # 1〜1.5 秒は鳴る（オブジェクトの長さ 15 フレーム）
         self.assertEqual(peak(1.55, 2.0), 0)        # オブジェクトの終わりで切れる
 
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg が無い")
+    def test_mix_from_middle_of_source(self):
+        # 頭から鳴る音が無く、素材の途中から使う音だけでも、鳴り始めと長さが保たれる
+        long = self.root / "long.wav"
+        sine_wav(long, 5.0)
+        segs, total = self.plan(audio_obj(1, 1, 30, 44, long, pos="3.000") + text_obj(2, 2, 0, 59))
+        out = self.root / "mix.wav"
+        audio.mix(segs, total, out, 8000)
+        with wave.open(str(out)) as w:
+            self.assertAlmostEqual(w.getnframes() / 8000, 2.0, places=2)
+            samples = struct.unpack(f"<{w.getnframes() * 2}h", w.readframes(w.getnframes()))
+        self.assertEqual(max(map(abs, samples[:int(0.95 * 8000) * 2])), 0)
+        self.assertGreater(max(map(abs, samples[int(1.05 * 8000) * 2:int(1.45 * 8000) * 2])), 10000)
+        self.assertEqual(max(map(abs, samples[int(1.55 * 8000) * 2:])), 0)
+
 
 class FakeClient:
     def __init__(self, pid, project, frames_rgb=None):
