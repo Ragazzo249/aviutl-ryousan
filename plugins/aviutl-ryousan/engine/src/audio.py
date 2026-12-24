@@ -36,6 +36,7 @@ class Segment:
     pan: float            # -100（左）〜 100（右）
     windows: list[tuple[float, float, float]] = field(default_factory=list)  # (開始秒, 終了秒, 掛ける音量)
     where: str = ""
+    oid: int = -1         # オブジェクトの番号
 
 
 def _plain(v: str | None, what: str, where: str, default: float | None = None) -> float:
@@ -118,7 +119,7 @@ def _segment(o: Object, src, play, fps: float, where: str) -> Segment:
     gain = _plain(play.get("音量"), "音量", where, 100.0) / 100.0 if play else 1.0
     pan = _plain(play.get("左右"), "左右", where, 0.0) if play else 0.0
     return Segment(path, o.start / fps, (o.end - o.start + 1) / fps, _offset(src.get("再生位置"), where),
-                   gain, pan, [], where)
+                   gain, pan, [], where, o.id)
 
 
 def filter_graph(segs: list[Segment], total: float, rate: int) -> str:

@@ -1,6 +1,6 @@
 # 量産エンジンの実行時の依存（setup スキルが ${CLAUDE_PLUGIN_DATA}/venv に入れる。決定 P20）
 # yt-dlp は lock に入れず、setup のたびに最新を入れる
-# shazamio は参考の BGM の指紋照合（決定 P28）。aiohttp・pydantic などはその推移的な依存
+# numpy は BGM の音量合わせと手持ちの曲の照合（決定 P29）、shazamio は参考の BGM の指紋照合（決定 P28）。aiohttp・pydantic などはその推移的な依存
 attrs==26.1.0
 pillow==13.0.0
 jsonschema==4.26.0
@@ -16,6 +16,8 @@ annotated-types==0.8.0
 frozenlist==1.8.0
 idna==3.22
 multidict==7.3.0
+numpy==2.5.3; python_version >= "3.12"
+numpy==2.2.6; python_version < "3.12"
 propcache==0.5.4
 pydantic==2.14.4
 pydantic_core==2.50.5

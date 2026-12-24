@@ -18,7 +18,7 @@ FORMATS_DIR = "formats"
 DRAFTS_DIR = "drafts"
 SUFFIX = ".format.json"
 VAR = re.compile(r"\$\{([A-Z_]+)\}")
-VARS = ("PACK", "WORKSPACE", "MC_SOUNDS")
+VARS = ("PACK", "WORKSPACE", "MC_SOUNDS", "BGM_DIRS")
 
 
 class FormatError(config.ConfigError):
@@ -141,6 +141,8 @@ def expand(value: str, pack: config.Pack | None) -> str:
         if m.group(1) == "MC_SOUNDS":
             return str(config.mc_sounds_dir())
         raise FormatError(f"知らないパスの変数 ${{{m.group(1)}}} です（使えるのは {'・'.join('${' + v + '}' for v in VARS)}）: {value}")
+    if value.startswith("${BGM_DIRS}"):
+        return str(config.local_path(value[len("${BGM_DIRS}"):]))
     return VAR.sub(rep, value).replace("/", "\\") if VAR.search(value) else value
 
 

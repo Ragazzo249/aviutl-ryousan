@@ -24,7 +24,8 @@ lines は親の台詞（声）と同じ数・同じ順。字幕が 2 つ以上�
 題材ファイルと告知の中身（pack.json の promo と当て方。src.promo）が埋める行は、台本では null にする。
 
 親の BGM を替えるなら "bgm": "<目録の id>"、外すなら "bgm": "none"（src.bgm。決定 P28。親に BGM が 2 曲以上なら
-{"use": "…", "replace": "<替える曲のファイル名>"}。ほかに start_sec（曲の何秒目から）・volume（%）を書ける）。
+{"use": "…", "replace": "<替える曲のファイル名>"}。ほかに start_sec（曲の何秒目から）・volume（%・"auto"（声に合わせる）・"parent"）を書ける）。
+手持ちの BGM のフォルダの曲は "<フォルダ名>:<ファイル名>" で、音量は既定で声に合わせる（src.bgm_level。決定 P29）。
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import assets, aup2, bgm, claims, config, contents, domain, formats, parent as parent_mod, promo, timewarp, topics, trivia
+from . import assets, aup2, bgm, bgm_level, claims, config, contents, domain, formats, parent as parent_mod, promo, timewarp, topics, trivia
 from .errors import RyousanError
 from .voice import Voice, voices as resolve_voices
 from .voice.synth import line_wav
@@ -290,6 +291,10 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     if swap:
         extra["bgm"], more = bgm.apply(swap, p.fps)
         notes += more
+        if swap.volume == "auto":
+            extra["bgm"]["level"], more = bgm_level.level(doc, p.scene, p.fps, swap.targets, set(voice_ids))
+            notes += more
+            objects = doc.objects(p.scene)
         if swap.path is None:
             doc.remove(swap.targets)
             before, objects = max(o.end for o in objects), doc.objects(p.scene)

@@ -165,6 +165,25 @@ def check_free_bgm(found: list[config.Pack]) -> list[Row]:
     return [Row(name, OK, detail)]
 
 
+def check_local_bgm() -> list[dict]:
+    """手持ちの BGM のフォルダ（この PC の設定。決定 P29）。決めていなければ何も出さない。"""
+    name = "手持ちの BGM のフォルダ"
+    fix = "setup の「手持ちの BGM のフォルダ」で入れ直す（python -m src.config set bgm_dirs=<フォルダ>）"
+    try:
+        raw = config.value("bgm_dirs")
+        if raw is None:
+            return []
+        have = config.local_dirs()
+        n = len(config.local_audio())
+    except RyousanError as e:
+        return [item("bgm_dirs", name, "ng", str(e), fix)]
+    gone = [s.strip() for s in raw.split(";") if s.strip() and not Path(s.strip()).is_dir()]
+    detail = f"音声 {n} 個（{'・'.join(str(d) for d in have) or '見つかったフォルダは無し'}）"
+    if gone:
+        return [item("bgm_dirs", name, "warn", f"{detail}。無いフォルダ: {'、'.join(gone)}", fix)]
+    return [item("bgm_dirs", name, "ok", detail)]
+
+
 def check_shazam() -> list[dict]:
     name = "指紋照合（shazamio。任意。参考の BGM の特定）"
     if importlib.util.find_spec("shazamio") is not None:
@@ -454,7 +473,7 @@ def run() -> list[Row]:
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
     rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_agy()]
     if ws is not None:
-        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_upload() + check_analytics()]
+        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_local_bgm() + check_upload() + check_analytics()]
     return rows
 
 

@@ -587,11 +587,11 @@ def test_volume_and_start_are_written(lenv):
 
 
 @pytest.mark.parametrize("choice,msg", [
-    ("bgm_無い曲", "素材パックの目録にありません"),
+    ("bgm_無い曲", "素材パックの目録にも手持ちの"),
     ({"use": "none", "replace": "other.mp3"}, "親の BGM にありません"),
     ("pon", "BGM ではありません"),
     ("bgm", "フォルダの行です"),
-    ({"use": "bgm_sharou_3-03-pm", "volume": "auto"}, "volume は 0 以上の数"),
+    ({"use": "bgm_sharou_3-03-pm", "volume": "loud"}, "volume は 0 以上の数"),
     ({"use": "none", "start": 1}, "知らない項目"),
     (["none"], "台本の bgm は"),
 ])

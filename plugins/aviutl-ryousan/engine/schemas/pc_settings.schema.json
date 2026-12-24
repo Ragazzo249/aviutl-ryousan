@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/pc_settings.schema.json",
+  "title": "この PC の設定（作業フォルダの この PC の設定.json）",
+  "description": "その PC にだけある物（決定 P29。YMM4 版 P369）。python -m src.config set <項目>=<値> で書く。YMM4 版と同じ作業フォルダでも使えるよう、知らない項目は止めない",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "bgm_dirs": { "description": "手持ちの BGM のフォルダ（; 区切り。下のフォルダも見る）", "type": "string" },
+    "bgm_gap_db": { "description": "BGM の音量を合わせるとき、声を BGM より何 dB 大きくするか（既定 10）", "type": "number", "minimum": 0, "maximum": 40 }
+  }
+}

@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -191,7 +191,11 @@ def origin_note(path: Path, hosts) -> str | None:
     return None
 
 
-def refuse_youtube(path: Path, what: str) -> None:
+def refuse_youtube(path: Path, what: str, allow_local: bool = False) -> None:
+    """allow_local: 手持ちの BGM のフォルダの音源は止めない（利用者が使うと決めた参照元。YMM4 版 P361）。
+    パックや作業フォルダへの登録では使わない。"""
+    if allow_local and config.local_root(path) is not None:
+        return
     why = youtube_origin(path)
     if why:
         raise RyousanError(f"{what} {Path(path).name} は YouTube から抜いた音・動画の見込みなので使えません"
@@ -542,6 +546,7 @@ def identify(target: str, use_shazam: bool = True, recognize: Recognize | None =
                 raise RyousanError(f"参考の動画のファイルがありません: {p}")
             rec["input"] = {"kind": "file", "path": str(p.resolve())}
             audio = p
+        rec["local"] = local_match(audio)
         fp: dict = {"used": False, "rows": [], "candidates": []}
         if not use_shazam:
             fp["reason"] = "指紋照合を使わない指定（--no-shazam）"
@@ -567,15 +572,68 @@ def identify(target: str, use_shazam: bool = True, recognize: Recognize | None =
                       for r in rows]
         rec["fingerprint"] = fp
     rec["song"] = decide(page_song, meta_song, fp["candidates"])
+    hit = rec["local"].get("match")
+    if rec["song"] is None and hit:
+        rec["song"] = {"title": hit["title"], "artist": None, "how": "local", "confidence": "local", "agree_votes": hit["hits"]}
     rec["classification"] = classify(rec["song"])
     canon = next((d["track_title"] for d in rec["classification"].get("distributors", []) if d.get("track_title")), None)
     if canon and canon != rec["song"]["title"]:
         rec["song"].update(heard_title=rec["song"]["title"], title=canon)
     if rec["classification"]["status"] == "not_free":
         rec["options"] = options_for_not_free()
+        if hit:
+            rec["options"].insert(0, {"id": "local", "label": "手持ちの音源をそのまま BGM にする（この PC だけ）",
+                                      "steps": [f"台本に \"bgm\": \"{hit['use']}\" を書く（音源は {hit['path']}）",
+                                                f"説明欄のクレジットは「BGM: {hit['title']}」になる"]})
     save_json(record_path(key), rec)
     rec["record"] = str(record_path(key))
     return rec
+
+
+def _bgm_local():
+    try:
+        from . import bgm_local
+    except ImportError as e:
+        raise RyousanError(f"手持ちの曲を扱う部品（{e.name}）が入っていません。「setup して」と言うと量産の venv に入ります") from e
+    return bgm_local
+
+
+def local_match(audio: Path | None) -> dict:
+    """手持ちの BGM のフォルダの曲と照らす（src.bgm_local）。照らせなくても止めない。"""
+    if audio is None:
+        return {"used": False, "reason": "参考の音声が無い", "match": None, "others": []}
+    if not _have("ffmpeg"):
+        return {"used": False, "reason": "ffmpeg が無い", "match": None, "others": []}
+    try:
+        return _bgm_local().match(audio)
+    except (RyousanError, OSError, ValueError) as e:
+        return {"used": False, "reason": f"{type(e).__name__}: {str(e)[:120]}", "match": None, "others": []}
+
+
+def local_tracks(songs_only: bool = True) -> list[dict]:
+    """手持ちの BGM のフォルダの曲（台本の bgm に use の名前で書ける）。短い音（効果音）は songs_only なら除く。"""
+    files = config.local_audio()
+    if not files:
+        return []
+    m = _bgm_local()
+    return [{"use": m.use_name(d, f), "title": m.title_of(f), "path": str(f)} for d, f in files if not songs_only or m.is_song(f)]
+
+
+def local_credit(path: str | Path) -> str | None:
+    """手持ちの BGM のフォルダの曲のクレジット（ファイル名の曲名）。フォルダの外と、曲でない短い音は None。"""
+    if config.local_root(path) is None or not _bgm_local().is_song(path):
+        return None
+    return f"BGM: {_bgm_local().title_of(path)}"
+
+
+def _local_entry(use: str) -> dict | None:
+    if use.startswith("${BGM_DIRS}"):
+        use = str(config.local_path(use[len("${BGM_DIRS}"):]))
+    hit = next((t for t in local_tracks(songs_only=False)
+                if use == t["use"] or (Path(use).is_absolute() and credits.norm(use) == credits.norm(t["path"]))), None)
+    if hit and not _bgm_local().is_song(hit["path"]):
+        raise RyousanError(f"{hit['use']} は {_bgm_local().SONG_MIN_SEC:g} 秒以下の短い音なので BGM にしません")
+    return hit
 
 
 def options_for_not_free() -> list[dict]:
@@ -837,7 +895,8 @@ def resolve_entry(use: str, packs: list[config.Pack] | None = None) -> credits.E
     entries = credits.manifest(config.packs() if packs is None else packs)
     hits = [e for e in entries if e.id == use or e.id.split(":", 1)[1] == use]
     if not hits:
-        raise RyousanError(f"BGM {use!r} は素材パックの目録にありません（python -m src.bgm list で名前を見る）")
+        raise RyousanError(f"BGM {use!r} は素材パックの目録にも手持ちの BGM のフォルダにもありません"
+                           f"（python -m src.bgm list で名前を見る。手持ちのフォルダは python -m src.config show）")
     if len(hits) > 1:
         raise RyousanError(f"BGM {use!r} が複数のパックにあります。<パック名>:<id> で書いてください: {', '.join(e.id for e in hits)}")
     return hits[0]
@@ -852,7 +911,8 @@ class Swap:
     use: str
     credit: str | None = None
     start_sec: float = 0.0
-    volume: float | None = None  # None は親の音量のまま
+    volume: float | str | None = None  # %、"auto"（声に合わせる）、None（親の音量のまま）
+    notes: list[str] = field(default_factory=list)
 
 
 def _choice(choice) -> dict:
@@ -864,9 +924,10 @@ def _choice(choice) -> dict:
         raise RyousanError(f"台本の bgm に知らない項目があります: {'・'.join(unknown)}（使えるのは use・replace・start_sec・volume）")
     for k in ("start_sec", "volume"):
         v = c.get(k)
-        if v is not None and not (k == "volume" and v == "parent") and (
+        if v is not None and not (k == "volume" and v in ("parent", "auto")) and (
                 isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
-            raise RyousanError(f"台本の bgm の {k} は 0 以上の数で書いてください: {v!r}")
+            words = '・"auto"・"parent"' if k == "volume" else ""
+            raise RyousanError(f"台本の bgm の {k} は 0 以上の数{words}で書いてください: {v!r}")
     return c
 
 
@@ -902,6 +963,22 @@ def plan(objects: list[Object], voice_ids: set[int], fps: float, choice, packs: 
     old = file_name(targets[0])
     if c["use"].strip().lower() == "none":
         return Swap(old, targets, None, "none")
+    local = _local_entry(c["use"])
+    vol = c.get("volume", "auto" if local else "parent")
+    vol = None if vol in (None, "parent") else vol
+    if vol is not None and any(_play(o) is None for o in targets):
+        raise RyousanError(f"親の BGM {old} に「{audio_mod.AUDIO_PLAY}」が無いので、音量を変えられません（台本の bgm に \"volume\": \"parent\" を書く）")
+    if local:
+        from .bgm_level import lead_silence
+        path, start, notes = Path(local["path"]), c.get("start_sec"), []
+        if start is None:
+            start = lead_silence(local["path"])
+            if start >= 0.05:
+                notes.append(f"曲の頭の {start:g} 秒は無音なので、その後から鳴らす（台本の bgm の start_sec で変えられる）")
+            else:
+                start = 0.0
+        refuse_youtube(path, "BGM の音源", allow_local=True)
+        return Swap(old, targets, path, local["use"], local_credit(path), float(start), vol, notes)
     e = resolve_entry(c["use"], packs)
     if e.data.get("kind") not in (None, "bgm"):
         raise RyousanError(f"{e.id} は BGM ではありません（kind: {e.data.get('kind')}）")
@@ -913,11 +990,7 @@ def plan(objects: list[Object], voice_ids: set[int], fps: float, choice, packs: 
             credits.is_under(str(path), str(bgm_root())) else ""
         raise RyousanError(f"BGM {e.id} の音源が手元にありません: {path}{hint}")
     refuse_youtube(path, "BGM の音源")
-    vol = c.get("volume")
-    if vol not in (None, "parent") and any(_play(o) is None for o in targets):
-        raise RyousanError(f"親の BGM {old} に「{audio_mod.AUDIO_PLAY}」が無いので、台本の bgm の volume を入れられません")
-    return Swap(old, targets, path, e.id, e.data.get("credit"), float(c.get("start_sec") or 0.0),
-                None if vol in (None, "parent") else float(vol))
+    return Swap(old, targets, path, e.id, e.data.get("credit"), float(c.get("start_sec") or 0.0), vol)
 
 
 def _play(o: Object):
@@ -931,12 +1004,12 @@ def apply(swap: Swap, fps: float) -> tuple[dict, list[str]]:
     if swap.path is None:
         return {"use": "none", "from": swap.old, "pieces": n}, [
             "BGM を外したので、曲は YouTube アプリのサウンドで付け、アプリから投稿する（upload スキルでは投稿しない）"]
-    notes: list[str] = []
+    notes = list(swap.notes)
     f0 = targets[0].start
     for o in targets:
         set_file(o, str(swap.path))
         o.effects[0].set("再生位置", f"{swap.start_sec + (o.start - f0) / fps:.3f}")
-        if swap.volume is not None:
+        if swap.volume not in (None, "auto"):
             _play(o).set("音量", f"{swap.volume:.2f}")
     dur = media_duration(str(swap.path))
     need = swap.start_sec + (targets[-1].end + 1 - f0) / fps
@@ -944,10 +1017,11 @@ def apply(swap: Swap, fps: float) -> tuple[dict, list[str]]:
         notes.append(f"新しい BGM（{dur:.1f} 秒）が親の BGM の区間（{need:.1f} 秒ぶん）より短く、終わりの {need - dur:.1f} 秒は鳴らない")
     if n > 1:
         notes.append(f"親は BGM を {n} 片に分けていた（曲の切り替え・演出の位置）。新しい曲は続けて鳴らすので、演出と曲の山の位置は合わない見込み")
-    if swap.volume is not None:
+    if swap.volume not in (None, "auto"):
         notes.append(f"BGM の音量を台本の volume の {swap.volume:g}% にした")
-    else:
-        notes.append("BGM の音量は親のまま。曲が替わると聞こえ方も変わるので、書き出した mp4 を耳で確かめる")
+    elif swap.volume is None:
+        notes.append("BGM の音量は親のまま。曲が替わると聞こえ方も変わるので、書き出した mp4 を耳で確かめる"
+                     "（台本の bgm に \"volume\": \"auto\" を書くと声に合わせる）")
     return {"use": swap.use, "from": swap.old, "to": str(swap.path), "pieces": n, "start_sec": swap.start_sec,
             "credit": swap.credit}, notes
 
@@ -957,7 +1031,11 @@ def describe_record(rec: dict | None) -> list[str]:
         return []
     if rec["use"] == "none":
         return [f"BGM: {rec['from']} を外した（{rec['pieces']} 片）"]
-    return [f"BGM: {rec['from']} → {rec['use']}（{rec['pieces']} 片、曲の {rec['start_sec']:g} 秒から）"]
+    out = [f"BGM: {rec['from']} → {rec['use']}（{rec['pieces']} 片、曲の {rec['start_sec']:g} 秒から）"]
+    lv = rec.get("level") or {}
+    if lv.get("changed"):
+        out.append(f"BGM の音量: {'・'.join(f'{v:g}%' for v in lv['volumes'])}（声との差は一番小さい所で {lv['min_diff_db']:g} dB）")
+    return out
 
 
 # --- 出力 ---
@@ -981,13 +1059,30 @@ def print_identify(rec: dict, say=print) -> None:
             say(f"  失敗した窓: " + "、".join(f"{r['t']:g} 秒（{r['error']}）" for r in errs[:5]))
     else:
         say(f"指紋照合: していません（{fp.get('reason')}）")
+    loc = rec.get("local") or {}
+    if loc.get("used"):
+        m = loc.get("match")
+        short = f"（短い音 {loc['short']} 個は効果音とみて除いた）" if loc.get("short") else ""
+        at = ", ".join(f"{w['at']:g}" for w in m["windows"]) if m else ""
+        say(f"手持ちの曲との照合: {loc['songs']} 曲{short}に {loc['windows']} 窓を照らし、" + (
+            f"{m['title']} に {m['hits']}/{m['of']} 窓が当たった（曲の {at} 秒）"
+            if m else "当たる曲は無い"))
+        for o in loc.get("others") or []:
+            say(f"  ほかに 1 窓だけ当たった曲: {o['title']}")
+        if m:
+            say(f"  ファイル: {m['path']}")
+            say(f"  台本に \"bgm\": \"{m['use']}\" と書くとこの音源を BGM にできる（手持ちの参照元なので YouTube 由来の検査で"
+                f"止めない。説明欄のクレジットは「BGM: {m['title']}」）")
+    elif loc.get("reason") and loc.get("songs"):
+        say(f"手持ちの曲との照合: していません（{loc['reason']}）")
     for n in rec["notes"]:
         say(f"注意: {n}")
     if not song:
         say("曲: 分かりませんでした（効果音だけ・原曲が照合の対象に無い・照合が失敗した、のどれか）。BGM は親のままにします")
         return
-    how = {"page": "ページのサウンド表示", "metadata": "yt-dlp のメタデータ", "shazam": "指紋照合の多数決"}[song["how"]]
-    sure = {"page": "", "shazam": "", "weak": "（不確か: 当たりが少ないか、別の曲と同数。耳で確かめる）"}[song["confidence"]]
+    how = {"page": "ページのサウンド表示", "metadata": "yt-dlp のメタデータ", "shazam": "指紋照合の多数決",
+           "local": "手持ちの曲との照合"}[song["how"]]
+    sure = {"page": "", "shazam": "", "local": "", "weak": "（不確か: 当たりが少ないか、別の曲と同数。耳で確かめる）"}[song["confidence"]]
     say(f"曲: {song['title']} / {song.get('artist') or '（アーティスト不明）'}（{how}{sure}）")
     if cl["status"] == "free":
         say("分類: フリー BGM")
@@ -1056,12 +1151,16 @@ def main(argv=None) -> int:
                       "（音源のファイルはパックに入れていません）")
             print(f"  台本に \"bgm\": \"{r['id']}\" と書くと、このショートの BGM がこの曲になります")
             return 0
-        rows = free_catalog()
+        rows, mine = free_catalog(), local_tracks()
         if not rows:
             print("登録したフリー BGM はありません（python -m src.bgm identify → register で登録する）")
         for t in rows:
             state = "手元にある" if t["present"] else f"手元に無い（{t['page_url']} から落として python -m src.bgm register {t['use']} <ファイル>）"
             print(f"- {t['use']}: {t['title']} / {t['artist']}（{t.get('distributor_name') or t['distributor']}）{state}")
+        if mine:
+            print(f"手持ちの BGM のフォルダの曲（{len(mine)} 曲。この PC だけで使える）:")
+            for t in mine:
+                print(f"- {t['use']}: {t['title']}")
         return 0
     except RyousanError as e:
         print(f"エラー: {e}", file=sys.stderr)
