@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "note": "フリー BGM と認める配布元（YMM4 版 P113・P128）。ここにある配布元の曲だけを「フリー」とし、ほかは市販の曲と同じく曲名だけを出す。規約は checked の日に配布元のページで読んだもの。音源は自動では落とさない（bot による収集を禁じる・自動の取得に触れていない）。似た曲を探す（段 C6d-3 で写す）ための欄: youtube_channels（作曲者の公式チャンネル。verified_by に確かめ方）、page_fetch（エンジンが曲のページを 1 ページずつ読んでよいか）、listen（聴き比べの試聴音源の取り方。none は取らない）、ai_listen（Gemini に聞かせてよいか）、title_pattern（公式の動画の題から曲名を取る形）。credit_required: 規約がクレジットの表記を求める（手で書いた投稿の説明に無ければ upload が止まる）。shared_host: page_hosts が誰でもファイルを置けるホスト（Google ドライブなど）なので、配布ページを track_page_patterns の形まで照らし、page_canonical の URL で記録する",
+  "distributors": [
+    {
+      "id": "sharou",
+      "name": "しゃろう（個人管理の楽曲。配布は TRACKS の配布ページ）",
+      "credit_name": null,
+      "artists": ["しゃろう", "Sharou"],
+      "artist_name": "しゃろう",
+      "applies": "2022 年 2 月以降の曲（それより前の曲は OpenTracks の管理）",
+      "page_hosts": ["dl.tracks.co.jp"],
+      "track_page_patterns": ["^https://dl\\.tracks\\.co\\.jp/\\?m=[0-9a-f]+$"],
+      "page_hint": "しゃろうの YouTube チャンネルの各曲の概要欄、またはフリーBGMデータベース（db.freebgm.org）の曲のページから、dl.tracks.co.jp の配布ページを開く",
+      "page_fetch": false,
+      "page_fetch_note": "TRACKS の配布ページは「同意する」の先にしか曲が無い（エンジンは読まない）。しゃろうの公式チャンネルの動画の URL から候補にする",
+      "terms_url": null,
+      "terms_urls": [],
+      "terms_from_page": {"pattern": "^https://dl\\.tracks\\.co\\.jp/\\?m=([0-9a-f]+)$", "to": "https://dl.tracks.co.jp/l?m=\\1"},
+      "terms_hint": "曲ごとの配布ページの「楽曲使用条件を確認」（https://dl.tracks.co.jp/l?m=<曲の記号>）",
+      "formats": [".mp3", ".wav"],
+      "terms": {
+        "credit": "不要（クレジットの表記は要らない。書くなら書式は自由）",
+        "commercial": "可（個人・法人、商用・非商用を問わず、無償）",
+        "monetize": "規約に「収益化」の言葉は無い。商用の利用は可。YouTube のコンテンツ ID への登録は禁止",
+        "modify": "可（フェードイン・アウト、ループ、カット、音量・音質の調整など）",
+        "redistribute": "不可（第三者への音源の再利用許諾・再配布・譲渡・貸与・転売）",
+        "content_id": "登録禁止（コンテンツ ID などのフィンガープリントに登録しない）",
+        "auto_download": "規約に記載なし。配布ページに「同意する」のボタンがあるので自動では落とさない"
+      },
+      "listen": {"how": "none", "note": "配布ページは「同意する」の先にしか曲が無いので、試聴音源を自動では取らない。人が公式チャンネルの動画で試聴する"},
+      "ai_listen": false,
+      "ai_note": "試聴音源を自動で取らないので聞かせない",
+      "youtube_channels": [
+        {"id": "UCfjca6Z_wpyinTqHdIYJ49Q", "name": "Sharou", "search_name": "しゃろう",
+         "verified_by": "チャンネルの説明が DOVA-SYNDROME のしゃろうの作曲者ページ（composer=106）と作曲者の Xにリンクし、動画の説明欄に「当チャンネル所有者のしゃろうが作曲」とある（2026-11-21）"}
+      ],
+      "tracks": [
+        {"title": "3:03 PM", "page_url": "https://dl.tracks.co.jp/?m=d0ff86", "terms_url": "https://dl.tracks.co.jp/l?m=d0ff86"}
+      ],
+      "checked": "2026-11-21"
+    },
+    {
+      "id": "opentracks",
+      "name": "OpenTracks（旧 DOVA-SYNDROME）",
+      "credit_name": "OpenTracks",
+      "artists": ["Phalene", "しゃろう", "Sharou"],
+      "artist_name": null,
+      "applies": "OpenTracks に登録された曲（しゃろうは 2021 年以前の曲）。作曲者ごとの条件があればそちらが優先",
+      "page_hosts": ["opentracks.com", "dova-s.jp"],
+      "track_page_patterns": ["^https://opentracks\\.com/bgm/detail/\\d+", "^https://dova-s\\.jp/bgm/play\\d+\\.html$"],
+      "page_hint": "https://opentracks.com/ で曲名か作曲者名を探し、曲のページ（https://opentracks.com/bgm/detail/<番号>）を開く。作曲者のページの「利用条件」も読む",
+      "page_fetch": false,
+      "page_fetch_note": "サイト利用規約が bot などのプログラムでの自動の収集を禁じる（エンジンは曲のページも読まない）。作曲者の公式チャンネルの動画の URL から候補にする",
+      "terms_url": "https://opentracks.com/help/articles/license/",
+      "terms_urls": ["https://opentracks.com/help/articles/license/", "https://dova-s.jp/_contents/license/"],
+      "terms_hint": "音源利用ライセンス（https://opentracks.com/help/articles/license/）とサイト利用規約（https://opentracks.com/help/articles/terms/）",
+      "formats": [".mp3"],
+      "terms": {
+        "credit": "不要（著作権表示・提供の表示は要らない）",
+        "commercial": "可（営利・非営利。YouTube などの動画の BGM は利用の例に挙がっている）",
+        "monetize": "規約に「収益化」の言葉は無い。営利の利用は可。曲そのものが主役の動画（作業用 BGM など）は対象外",
+        "modify": "可（編集・エフェクト・フェード・イントロのカット・ループなど。元の音源から大きく離れる加工は不可）",
+        "redistribute": "不可（音源の配布・販売、音源を取り出せる形での利用、二次的な公開）",
+        "content_id": "登録禁止（YouTube のコンテンツ ID などのフィンガープリント）",
+        "auto_download": "禁止（サイト利用規約: bot などのプログラムでコンテンツを自動で集めない）"
+      },
+      "listen": {"how": "none", "note": "サイト利用規約が bot での自動の収集を禁じるので、試聴音源を取らない。人が曲のページか作曲者の公式チャンネルの動画で試聴する"},
+      "ai_listen": false,
+      "ai_note": "試聴音源を自動で取らないので聞かせない",
+      "youtube_channels": [],
+      "tracks": [
+        {"title": "2:23 AM", "artist": "しゃろう", "page_url": "https://opentracks.com/bgm/detail/13494"}
+      ],
+      "checked": "2026-11-21"
+    },
+    {
+      "id": "amacha",
+      "name": "甘茶の音楽工房",
+      "credit_name": "甘茶の音楽工房",
+      "artists": ["甘茶", "Amacha", "甘茶の音楽工房"],
+      "artist_name": "甘茶",
+      "applies": "甘茶の音楽工房（amachamusic.chagasi.com）で配っている曲",
+      "page_hosts": ["amachamusic.chagasi.com"],
+      "track_page_patterns": ["^https?://amachamusic\\.chagasi\\.com/music_[A-Za-z0-9_-]+\\.html$"],
+      "page_kind": "amacha",
+      "search_site": "amachamusic.chagasi.com",
+      "page_hint": "https://amachamusic.chagasi.com/ のイメージ・ジャンルの一覧から曲のページ（music_<名前>.html）を開く",
+      "page_fetch": true,
+      "page_fetch_note": "robots.txt は無く、規約に自動の取得の禁止は無い。曲のページを 1 ページずつ、2 秒あけて読む（一覧は読まない）",
+      "terms_url": "https://amachamusic.chagasi.com/terms.html",
+      "terms_urls": ["https://amachamusic.chagasi.com/terms.html"],
+      "terms_hint": "利用規約（https://amachamusic.chagasi.com/terms.html）",
+      "formats": [".mp3"],
+      "terms": {
+        "credit": "不要（必須ではない。書くならサイト名・作曲者名・URL のどれか 1 つ）",
+        "commercial": "可（商用・個人を問わず、何かの BGM として使う）",
+        "monetize": "規約に「収益化」の言葉は無い。YouTube での使用は可。音楽が主役の動画（作業用 BGM など）には TRACKS 経由で著作権表記が入り、広告が出ることがある",
+        "modify": "可（テンポ・キーの変更、音の付加、フェードなど。加工後も著作権は甘茶）",
+        "redistribute": "不可（音楽だけの販売・2 次配布）",
+        "content_id": "登録禁止（使った作品をコンテンツ ID・JASRAC などに登録しない）",
+        "auto_download": "規約に自動の取得の禁止は無く、robots.txt も無い。直リンクでの使用は禁止。音源は配布ページから人が落とす（聴き比べの試聴だけ、曲のページの mp3 を 1 曲ずつ一時フォルダに取り、終わると消す）"
+      },
+      "listen": {"how": "page_audio", "note": "曲のページの「ダウンロード」の mp3 を 1 曲ずつ一時フォルダに取り、聴き比べたら消す"},
+      "ai_listen": true,
+      "ai_note": "規約に AI の条項は無い（2026-11-21）",
+      "youtube_channels": [],
+      "tracks": [],
+      "checked": "2026-11-21"
+    },
+    {
+      "id": "maou",
+      "name": "魔王魂",
+      "credit_name": "魔王魂",
+      "artists": ["森田交一", "魔王魂", "Koichi Morita"],
+      "artist_name": "森田交一",
+      "applies": "魔王魂（maou.audio。旧 maoudamashii.jokersounds.com）で配っている曲",
+      "page_hosts": ["maou.audio"],
+      "legacy_pages": [
+        {"host": "maoudamashii.jokersounds.com", "pattern": "archives/bgm_maoudamashii_([A-Za-z0-9_]+)\\.html", "to": "https://maou.audio/bgm_\\1/"}
+      ],
+      "track_page_patterns": ["^https://maou\\.audio/bgm_[A-Za-z0-9_]+/?$"],
+      "page_kind": "maou",
+      "search_site": "maou.audio",
+      "page_hint": "https://maou.audio/bgm/ から曲のページ（https://maou.audio/bgm_<名前>/）を開く",
+      "page_fetch": true,
+      "page_fetch_note": "robots.txt が禁じるのは /dl/・/api/ など。曲のページは 1 ページずつ、2 秒あけて読む",
+      "terms_url": "https://maou.audio/rule/",
+      "terms_urls": ["https://maou.audio/rule/"],
+      "terms_hint": "音楽利用のルール（https://maou.audio/rule/）",
+      "formats": [".mp3"],
+      "terms": {
+        "credit": "不要（任意。書くなら「音楽：魔王魂」）",
+        "commercial": "可（商用・非商用を問わず無料。企業案件・ゲームの販売なども可）",
+        "monetize": "可（収益化したチャンネルでも可。Content ID の誤検知は魔王魂が対応すると明記）",
+        "modify": "可（キー・テンポの変更、切り貼り、リミックス。AI によるアレンジは不可）",
+        "redistribute": "不可（曲そのものを素材として再配布・単体で販売）",
+        "content_id": "自作と偽る登録・申請と、JASRAC などへの登録は禁止",
+        "auto_download": "robots.txt が音源の置き場（/dl/）を禁じる。音源は人が曲のページから落とす"
+      },
+      "listen": {"how": "official_video", "note": "配布元の曲のページの試聴は公式チャンネルの YouTube 動画（「動画で試聴」の埋め込み）で、音源の置き場（/dl/）は robots.txt が禁じる。聴き比べにはその公式動画の音を一時フォルダに取り、終わると消す（YMM4 版 P130）"},
+      "ai_listen": true,
+      "ai_note": "規約が禁じるのは AI によるアレンジと AI の学習への利用。似ているかの判定はどちらでもないので聞かせる",
+      "youtube_channels": [
+        {"id": "UCvNnyy0_KxpJegpv3ytVM5Q", "name": "Koichi Morita Channel", "search_name": "魔王魂",
+         "verified_by": "https://maou.audio/koichi/ と曲のページが このチャンネルにリンクし、動画を試聴に埋め込む（2026-11-21）"}
+      ],
+      "tracks": [],
+      "checked": "2026-11-21"
+    },
+    {
+      "id": "musmus",
+      "name": "MusMus",
+      "credit_name": "MusMus",
+      "credit_required": true,
+      "artists": ["watson", "MusMus"],
+      "artist_name": "watson",
+      "applies": "MusMus（musmus.main.jp）で配っている曲",
+      "page_hosts": ["musmus.main.jp"],
+      "track_page_patterns": [],
+      "track_page_from_site": true,
+      "require_terms_link": true,
+      "page_hint": "https://musmus.main.jp/ のジャンルの一覧（bgm.html など）で曲名を探して落とす（曲ごとのページは無い）",
+      "page_fetch": false,
+      "page_fetch_note": "曲ごとのページが無く、一覧を読むのは巡回になるので読まない。公式チャンネル（MusMus Channel）の動画の URL から候補にする",
+      "terms_url": "https://musmus.main.jp/info.html",
+      "terms_urls": ["https://musmus.main.jp/info.html"],
+      "terms_hint": "音楽素材利用規約（https://musmus.main.jp/info.html）",
+      "formats": [".mp3"],
+      "terms": {
+        "credit": "必要（「BGM:MusMus」など、MusMus の曲と分かる表記）",
+        "commercial": "可（個人・法人、商用・非商用を問わない）",
+        "monetize": "規約に「収益化」の言葉は無い。YouTube 上の対応は TRACKS に委託。曲を聴かせるのが目的のコンテンツ（曲が主のスライドショーなど）には使えない",
+        "modify": "可（フェード・ループ・カット・音質の調整）。曲の内容が変わる改変は不可",
+        "redistribute": "不可（素材としての再配布、2 次配布された曲の使用）",
+        "content_id": "登録禁止（JASRAC などの管理団体、コンテンツ ID などのフィンガープリント）",
+        "auto_download": "広告をブロックした状態でのダウンロードは不可。サイト以外から入手した音源（YouTube の配信を含む）は規約の対象外。音源は人がサイトで落とす"
+      },
+      "listen": {"how": "none", "note": "サイト以外から入手した音源は規約の対象外で、広告をブロックしたダウンロードも不可なので、試聴音源を自動では取らない。人が公式チャンネルの動画で試聴する"},
+      "ai_listen": false,
+      "ai_note": "規約が AI への読み込み（改変）と、AI・機械学習の学習データとしての利用を禁じる",
+      "youtube_channels": [
+        {"id": "UCQuMmwxT25MPI1E0YXwARhA", "name": "MusMus Channel", "search_name": "MusMus",
+         "verified_by": "https://musmus.main.jp/ と https://musmus.main.jp/info.html がこのチャンネルにリンクし、動画の説明欄がサイトと規約にリンクする（2026-11-21）"}
+      ],
+      "tracks": [],
+      "checked": "2026-11-21"
+    },
+    {
+      "id": "doraichi",
+      "name": "どらいち（作曲者の個人配布。配布は Google ドライブの共有フォルダ）",
+      "credit_name": null,
+      "credit_required": true,
+      "artists": ["どらいち", "doraichi"],
+      "artist_name": "どらいち",
+      "applies": "どらいちの公式チャンネルの動画の説明欄が配布先にする Google ドライブのフォルダの曲（High Velocity など）",
+      "page_hosts": ["drive.google.com"],
+      "shared_host": true,
+      "track_page_patterns": ["^https://drive\\.google\\.com/drive/(?:u/\\d+/)?folders/1la3en3Er192p46YVMaEVu_MD5z3PS4K8/?(?:[?#].*)?$"],
+      "page_canonical": "https://drive.google.com/drive/folders/1la3en3Er192p46YVMaEVu_MD5z3PS4K8",
+      "title_pattern": "『([^』]+)』",
+      "page_hint": "どらいちの YouTube チャンネルの各曲の動画の説明欄「フリーBGMダウンロード＆利用規約」の Google ドライブのフォルダ（https://drive.google.com/drive/folders/1la3en3Er192p46YVMaEVu_MD5z3PS4K8）を開いて落とす",
+      "page_fetch": false,
+      "page_fetch_note": "配布先が Google ドライブのフォルダで、曲ごとのページが無い（エンジンはフォルダを読まない）。どらいちの公式チャンネルの動画の URL から候補にする",
+      "terms_url": null,
+      "terms_urls": [],
+      "terms_hint": "どらいちの公式チャンネルの各曲の動画の説明欄の「フリーBGMダウンロード＆利用規約」（規約のページは別に無い）",
+      "formats": [".wav"],
+      "terms": {
+        "credit": "必要（扱い）。規約は「商用プロモーション等」と「収益が発生する制作物（ゲーム制作等）」でクレジットの表記をお願いとし、それ以外は不要。宣伝のショートは商用プロモーションに当たりうるので必ず入れる。書式の指定は無い",
+        "commercial": "使用可能用途は「動画素材（他媒体含む）・ライブ配信 BGM・TRPG や制作物などの個人利用」。商用プロモーション等はクレジットの表記を条件に挙がっている（「商用可」の言葉は無い）。ゲーム等の制作物での商用利用と、挙がっていない用途はメールで相談。自作発言・「作業用 BGM 集」など曲を聴かせるだけの使い方・公序良俗に反する使い方は禁止",
+        "monetize": "記載なし（「収益化」の言葉は無い。収益が発生する制作物（ゲーム制作等）ではクレジットの表記をお願いとある）",
+        "modify": "記載なし（加工・改変の条項は無い）",
+        "redistribute": "不可（素材自体の再配布・販売などの二次利用）",
+        "content_id": "登録禁止（YouTube のコンテンツ ID）",
+        "auto_download": "記載なし。配布は Google ドライブの共有フォルダで、音源は人がフォルダから落とす（エンジンはフォルダを読まない）"
+      },
+      "listen": {"how": "none", "note": "配布先の Google ドライブのフォルダをエンジンは読まず、規約に試聴音源を取ってよいとの記載も無いので、自動では取らない。人が公式チャンネルの動画で試聴する"},
+      "ai_listen": false,
+      "ai_note": "試聴音源を自動で取らないので聞かせない（規約に AI の条項は無い。作曲者は楽曲に AI を使っていないと明記）",
+      "youtube_channels": [
+        {"id": "UCurPccxRqopg3hTXsrgzNLw", "name": "どらいち", "search_name": "どらいち",
+         "verified_by": "動画 BMDGZK9nW_s（High Velocity）の説明欄に「楽曲の著作権は『どらいち』が所有」「当制作の楽曲は、一切AIを使用せず」とあり、フリー BGM の配布先としてこの Google ドライブのフォルダと利用規約を載せる。チャンネルの ID は yt-dlp のメタデータ（2026-11-28）"}
+      ],
+      "tracks": [
+        {"title": "High Velocity", "page_url": "https://drive.google.com/drive/folders/1la3en3Er192p46YVMaEVu_MD5z3PS4K8",
+         "terms_url": "https://www.youtube.com/watch?v=BMDGZK9nW_s"}
+      ],
+      "checked": "2026-11-28"
+    }
+  ]
+}

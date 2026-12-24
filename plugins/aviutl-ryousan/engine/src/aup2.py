@@ -132,6 +132,11 @@ class Document:
                 out[int(s.require("layer", "レイヤー"))] = s.get("name") or ""
         return out
 
+    def remove(self, objects: list[Object]) -> None:
+        """オブジェクトを効果の節ごと消す（番号は save が詰め直す）。"""
+        ids = {str(o.id) for o in objects}
+        self.sections = [s for s in self.sections if s.name.split(".", 1)[0] not in ids]
+
     def renumber(self) -> None:
         """オブジェクトの番号を 0 から詰め直す（効果の節も合わせる）。AviUtl2 は番号が飛んだファイルも開くが、
         描画できなくなる（調べた結果。決定 P23）。"""

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.util
 import json
 import os
 import shutil
@@ -90,7 +91,7 @@ def check_packs(pk: Path | None) -> list[Row]:
         return [Row("素材パック", WARN, f"pack.json を持つフォルダが無い: {pk}",
                     "パックを受け取って、このフォルダの直下に置く")]
     names = ", ".join(pk.name for pk in found)
-    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")] + check_channels(found) + check_mc_sounds(found)
+    return [Row("素材パック", OK, f"{len(found)} 個（{names}）")] + check_channels(found) + check_mc_sounds(found) + check_free_bgm(found)
 
 
 def check_channels(found: list[config.Pack]) -> list[Row]:
@@ -141,6 +142,35 @@ def check_mc_sounds(found: list[config.Pack]) -> list[Row]:
         return [Row(name, OK, f"取り出し済み（{n} 本、{cat.parent}）")]
     return [Row(name, WARN, f"パック {', '.join(users)} の親が使うが、まだ取り出していない（{cat.parent}）",
                 "Minecraft Java 版を一度起動してから、setup の手順で取り出す（python -m src.mc_sounds）")]
+
+
+def check_free_bgm(found: list[config.Pack]) -> list[Row]:
+    """パックに登録したフリー BGM（音源は各自が落とす。決定 P28）。親が使う曲が手元に無いときだけ注意にする。"""
+    from . import bgm
+    name = "フリー BGM"
+    try:
+        tracks = bgm.free_catalog(found)
+    except RyousanError as e:
+        return [Row(name, NG, str(e), "パックの music.json を直す")]
+    if not tracks:
+        return []
+    texts = [a.read_text(encoding="utf-8", errors="replace").replace("\\", "/") for pk in found for a in pk.dir.rglob("*.aup2")]
+    missing = [t for t in tracks if not t["present"]]
+    needed = [t for t in missing if any(f"${{WORKSPACE}}/{bgm.BGM_DIR}/{t['distributor']}/{t['file_name']}" in x for x in texts)]
+    detail = f"{len(tracks)} 曲（手元に {len(tracks) - len(missing)} 曲）"
+    if needed:
+        t = needed[0]
+        return [Row(name, WARN, f"{detail}。親が使う曲が手元に無い: {'、'.join(x['title'] for x in needed)}",
+                    f"配布ページ（{t['page_url']}）から落として python -m src.bgm register {t['use']} <ファイル>")]
+    return [Row(name, OK, detail)]
+
+
+def check_shazam() -> list[dict]:
+    name = "指紋照合（shazamio。任意。参考の BGM の特定）"
+    if importlib.util.find_spec("shazamio") is not None:
+        return [item("shazamio", name, "ok", "あり（送るのは音声の指紋だけ）")]
+    return [item("shazamio", name, "warn", "見つからない",
+                 "無くても量産できます（参考の BGM はページの曲名表示だけで探す）。「setup して」と言うと venv に入ります")]
 
 
 def check_aviutl() -> list[Row]:
@@ -422,7 +452,7 @@ def run() -> list[Row]:
     rows += check_tools()
     y = check_ytdlp()
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
-    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_agy()]
+    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_agy()]
     if ws is not None:
         rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_upload() + check_analytics()]
     return rows

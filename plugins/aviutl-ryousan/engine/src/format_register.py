@@ -22,7 +22,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import audio, aup2, config, credits, formats, parent as parent_mod
+from . import audio, aup2, bgm, config, credits, formats, parent as parent_mod
 from .console import utf8_console
 from .errors import RyousanError
 from .voice import voices
@@ -30,6 +30,7 @@ from .voice import voices
 RIGHTS = ("yes", "internal", "no")
 VOICE_SOURCE = "親の声（量産のたびに差し替わる）"
 MC_SOUNDS = Path("${MC_SOUNDS}")  # plan の写し先の印: パックに写さず ${MC_SOUNDS} で指す
+FREE_BGM = Path("${WORKSPACE}")  # 同じく、登録済みのフリー BGM は ${WORKSPACE} で指す
 
 
 class RegisterError(RyousanError):
@@ -125,6 +126,13 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
                 # Minecraft の効果音はパックで配らない。各自が取り出したものを指す（決定 P26）
                 plan.append((e, src, MC_SOUNDS, None))
                 continue
+            if credits.is_under(src, str(bgm.bgm_root())):
+                # フリー BGM の規約は音源の再配布を禁じる。各自が落としたものを指す（決定 P28）
+                if credits.entry_for(src, entries) is None:
+                    raise RegisterError(f"親の BGM {Path(src).name} は、パック {pk.name} の目録に無いフリー BGM です。"
+                                        f"先に python -m src.bgm register で {pk.name} に登録してください（音源はパックに写しません）")
+                plan.append((e, src, FREE_BGM, None))
+                continue
             key = credits.norm(src)
             if key in seen:
                 # 同じ素材は 1 回だけ写し、目録にも 1 行だけ足す
@@ -161,6 +169,10 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
         if to is MC_SOUNDS:
             rel = Path(src).resolve().relative_to(config.mc_sounds_dir().resolve())
             e.set("ファイル", "${MC_SOUNDS}\\" + str(rel))
+            continue
+        if to is FREE_BGM:
+            rel = Path(src).resolve().relative_to(config.workspace_dir().resolve())
+            e.set("ファイル", "${WORKSPACE}\\" + str(rel))
             continue
         if to is None:
             # 親の声は量産のたびに差し替わるので、目録に無くてもよい

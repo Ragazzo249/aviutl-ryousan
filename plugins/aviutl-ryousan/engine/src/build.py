@@ -22,6 +22,9 @@ lines は親の台詞（声）と同じ数・同じ順。字幕が 2 つ以上�
   "images": [{"slot": "S1", "file": "<画像>", "zoom": <拡大率。省けば親の画像の長い辺に合わせる>}],
   "topics": {"file": "<題材ファイル>", "use": {"T1": "<題材の id>"}}   題材ファイルで小ネタを埋める（src.topics）
 題材ファイルと告知の中身（pack.json の promo と当て方。src.promo）が埋める行は、台本では null にする。
+
+親の BGM を替えるなら "bgm": "<目録の id>"、外すなら "bgm": "none"（src.bgm。決定 P28。親に BGM が 2 曲以上なら
+{"use": "…", "replace": "<替える曲のファイル名>"}。ほかに start_sec（曲の何秒目から）・volume（%）を書ける）。
 """
 from __future__ import annotations
 
@@ -33,7 +36,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import assets, aup2, claims, config, contents, domain, formats, parent as parent_mod, promo, timewarp, topics, trivia
+from . import assets, aup2, bgm, claims, config, contents, domain, formats, parent as parent_mod, promo, timewarp, topics, trivia
 from .errors import RyousanError
 from .voice import Voice, voices as resolve_voices
 from .voice.synth import line_wav
@@ -248,6 +251,8 @@ def build(script_path: Path, out: Path | None = None) -> Result:
             extra["promo"] = promo.record(pr.promo_plan, promo_recs)
         if pr.topics_rec:
             extra["topic_file"] = pr.topics_rec
+    voice_ids = {ln.voice.id: ln.index for ln in p.lines}
+    swap = bgm.plan(objects, set(voice_ids), p.fps, script["bgm"]) if script.get("bgm") is not None else None
 
     ws = config.workspace_dir()
     vs: dict[str, Voice] = resolve_voices(config.packs(), config.local_voices(ws))
@@ -278,10 +283,19 @@ def build(script_path: Path, out: Path | None = None) -> Result:
 
     old_end = max(o.end for o in objects)
     warp = timewarp.Warp.build([(ln.start, ln.end) for ln in p.lines], new_lengths)
-    notes = pre_notes + fit_notes + timewarp.apply(objects, warp, {ln.voice.id: ln.index for ln in p.lines}, parent_mod.VOICE_KIND)
+    notes = pre_notes + fit_notes + timewarp.apply(objects, warp, voice_ids, parent_mod.VOICE_KIND)
     bad = [o for o in objects if o.end < o.start]
     if bad:
         raise BuildError(f"組み直すと長さが 0 になるオブジェクトがあります（レイヤー {bad[0].layer + 1}、{bad[0].kind}）")
+    if swap:
+        extra["bgm"], more = bgm.apply(swap, p.fps)
+        notes += more
+        if swap.path is None:
+            doc.remove(swap.targets)
+            before, objects = max(o.end for o in objects), doc.objects(p.scene)
+            cut = before - max(o.end for o in objects)
+            if cut:
+                notes.append(f"BGM だけが鳴っていた終わりの {cut / p.fps:.2f} 秒が無くなり、動画が短くなった")
     notes += [f"台詞と組にならない字幕（レイヤー {c.layer + 1}、親の {c.start + 1} フレーム目）は文を変えていない"
               for c in p.loose_captions]
 
@@ -328,6 +342,7 @@ def render(r: Result) -> str:
     out.append(f"長さ: {r.old_frames / r.fps:.2f} 秒 → {r.new_frames / r.fps:.2f} 秒（{r.new_frames} フレーム）")
     out += [x.strip() for x in claims.describe_record(r.claims)]
     out += promo.describe_record(r.extra.get("promo"))
+    out += bgm.describe_record(r.extra.get("bgm"))
     tri = r.extra.get("trivia")
     if tri:
         for w in tri["images"]:
