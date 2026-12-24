@@ -1,6 +1,6 @@
-"""Gemini（agy）を呼ぶ。任意の依存（参考ショートの判定・似た BGM の聴き比べ）。
+"""Gemini（agy）を呼ぶ。任意の依存（参考ショートの判定）。
 
-YMM4 版では bgm_similar の中にあった部分を、参考ショート探しと BGM で共に使うので分けた（決定 P27）。
+YMM4 版では bgm_similar の中にあった部分を、参考ショート探しと BGM で共に使うので分けた（決定 P27）。BGM は使わなくなった（決定 P30）。
 """
 from __future__ import annotations
 
