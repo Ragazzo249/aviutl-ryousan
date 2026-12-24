@@ -25,7 +25,9 @@ KEYS = {"workspace_dir": "作業フォルダ", "packs_dir": "素材パックの�
 OPTIONAL_KEYS = {"aviutl2_exe": "AviUtl ExEdit2 の本体（aviutl2.exe）",
                  "aquestalk_player_exe": "AquesTalkPlayer の本体（AquesTalkPlayer.exe）"}
 PC_FILE = "この PC の設定.json"
-PC_KEYS = {"bgm_dirs": "手持ちの BGM のフォルダ（; 区切り）", "bgm_gap_db": "BGM を声より下げる dB（既定 10）"}
+PC_KEYS = {"bgm_dirs": "手持ちの BGM のフォルダ（; 区切り）", "bgm_gap_db": "BGM を声より下げる dB（既定 10）",
+           "se_dirs": "手持ちの効果音のフォルダ（; 区切り）"}
+DIR_KEYS = ("bgm_dirs", "se_dirs")
 AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus", ".wma")
 PACK_FILE = "pack.json"
 FORMATS_OF = "formats_of"
@@ -147,15 +149,15 @@ def pc_setting(key: str, default=None):
     return pc_values().get(key, default) if v is None else v
 
 
-def local_dirs() -> list[Path]:
-    """手持ちの BGM のフォルダのうち、ある物。"""
-    v = value("bgm_dirs")
+def local_dirs(key: str = "bgm_dirs") -> list[Path]:
+    """手持ちの BGM（key が se_dirs なら効果音）のフォルダのうち、ある物。"""
+    v = value(key)
     return [Path(s.strip()) for s in (v or "").split(";") if s.strip() and Path(s.strip()).is_dir()]
 
 
-def local_audio() -> list[tuple[Path, Path]]:
-    """手持ちの BGM のフォルダの下（下のフォルダも）の音声の (フォルダ, ファイル)。"""
-    return [(d, f) for d in local_dirs() for f in sorted(d.rglob("*")) if f.suffix.lower() in AUDIO_EXTS and f.is_file()]
+def local_audio(key: str = "bgm_dirs") -> list[tuple[Path, Path]]:
+    """手持ちの BGM（key が se_dirs なら効果音）のフォルダの下（下のフォルダも）の音声の (フォルダ, ファイル)。"""
+    return [(d, f) for d in local_dirs(key) for f in sorted(d.rglob("*")) if f.suffix.lower() in AUDIO_EXTS and f.is_file()]
 
 
 def local_root(path: str | Path) -> Path | None:
@@ -335,10 +337,10 @@ def set_pc(assignments: list[str]) -> dict:
             raise ConfigError(f"この PC の設定に {key!r} は書けません（書けるのは {'・'.join(PC_KEYS)}）")
         if not raw:
             doc.pop(key, None)
-        elif key == "bgm_dirs":
+        elif key in DIR_KEYS:
             gone = [s.strip() for s in raw.split(";") if s.strip() and not Path(s.strip()).is_dir()]
             if gone:
-                raise ConfigError(f"手持ちの BGM のフォルダがありません: {'、'.join(gone)}")
+                raise ConfigError(f"{PC_KEYS[key].split('（')[0]}がありません: {'、'.join(gone)}")
             doc[key] = raw
         else:
             try:
@@ -366,9 +368,9 @@ def main(argv=None) -> int:
         else:
             print(f"この PC の設定: {pc_path()}（{'ある' if pc_path().is_file() else '無い'}）")
         for key, label in PC_KEYS.items():
-            v = value(key) if key == "bgm_dirs" else pc_setting(key)
+            v = value(key) if key in DIR_KEYS else pc_setting(key)
             print(f"  {key}（{label}）: {'未設定' if v is None else v}")
-        print(f"  見つかったフォルダ: {'・'.join(str(d) for d in local_dirs()) or '無し'}")
+        print(f"  見つかったフォルダ: {'・'.join(str(d) for k in DIR_KEYS for d in local_dirs(k)) or '無し'}")
     except RyousanError as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 1

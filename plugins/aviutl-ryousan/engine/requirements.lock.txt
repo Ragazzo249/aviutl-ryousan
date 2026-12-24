@@ -1,6 +1,7 @@
 # 量産エンジンの実行時の依存（setup スキルが ${CLAUDE_PLUGIN_DATA}/venv に入れる。決定 P20）
 # yt-dlp は lock に入れず、setup のたびに最新を入れる
-# numpy は BGM の音量合わせと手持ちの曲の照合（決定 P29）、shazamio は参考の BGM の指紋照合（決定 P28）。aiohttp・pydantic などはその推移的な依存
+# numpy は BGM の音量合わせと手持ちの曲の照合（決定 P29）、shazamio は参考の BGM の指紋照合（決定 P28）、
+# faster-whisper は参考の声の文字起こし、opencv-python-headless は参考の画面の測り（決定 P37）。ほかはその推移的な依存
 attrs==26.1.0
 pillow==13.0.0
 jsonschema==4.26.0
@@ -25,3 +26,24 @@ shazamio==0.9.0
 shazamio-core==2.0.0
 typing-inspection==0.4.5
 yarl==1.25.1
+anyio==4.16.0
+av==19.1.0; python_version >= "3.12"
+av==18.1.1; python_version < "3.12"
+click==8.5.1
+ctranslate2==4.9.4
+faster-whisper==1.2.1
+filelock==4.7.0
+flatbuffers==26.12.11
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.2
+httpx2==2.18.2
+huggingface_hub==2.8.0
+onnxruntime==1.32.0
+opencv-python-headless==5.0.0.93
+protobuf==7.37.1
+PyYAML==6.0.5
+tokenizers==0.23.3
+tqdm==4.70.2
+truststore==0.10.5

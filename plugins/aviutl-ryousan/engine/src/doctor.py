@@ -165,23 +165,23 @@ def check_free_bgm(found: list[config.Pack]) -> list[Row]:
     return [Row(name, OK, detail)]
 
 
-def check_local_bgm() -> list[dict]:
-    """手持ちの BGM のフォルダ（この PC の設定。決定 P29）。決めていなければ何も出さない。"""
-    name = "手持ちの BGM のフォルダ"
-    fix = "setup の「手持ちの BGM のフォルダ」で入れ直す（python -m src.config set bgm_dirs=<フォルダ>）"
+def check_local_audio(key: str = "bgm_dirs") -> list[dict]:
+    """手持ちの BGM・効果音のフォルダ（この PC の設定。決定 P29・P38）。決めていなければ何も出さない。"""
+    name = config.PC_KEYS[key].split("（")[0]
+    fix = f"setup の「{name}」で入れ直す（python -m src.config set {key}=<フォルダ>）"
     try:
-        raw = config.value("bgm_dirs")
+        raw = config.value(key)
         if raw is None:
             return []
-        have = config.local_dirs()
-        n = len(config.local_audio())
+        have = config.local_dirs(key)
+        n = len(config.local_audio(key))
     except RyousanError as e:
-        return [item("bgm_dirs", name, "ng", str(e), fix)]
+        return [item(key, name, "ng", str(e), fix)]
     gone = [s.strip() for s in raw.split(";") if s.strip() and not Path(s.strip()).is_dir()]
     detail = f"音声 {n} 個（{'・'.join(str(d) for d in have) or '見つかったフォルダは無し'}）"
     if gone:
-        return [item("bgm_dirs", name, "warn", f"{detail}。無いフォルダ: {'、'.join(gone)}", fix)]
-    return [item("bgm_dirs", name, "ok", detail)]
+        return [item(key, name, "warn", f"{detail}。無いフォルダ: {'、'.join(gone)}", fix)]
+    return [item(key, name, "ok", detail)]
 
 
 def check_shazam() -> list[dict]:
@@ -190,6 +190,17 @@ def check_shazam() -> list[dict]:
         return [item("shazamio", name, "ok", "あり（送るのは音声の指紋だけ）")]
     return [item("shazamio", name, "warn", "見つからない",
                  "無くても量産できます（参考の BGM はページの曲名表示だけで探す）。「setup して」と言うと venv に入ります")]
+
+
+def check_copy_ref() -> list[dict]:
+    name = "参考の測り（文字起こしと画面の測り。任意。フォーマットコピーで使う）"
+    missing = [d for mod, d in (("faster_whisper", "faster-whisper"), ("cv2", "OpenCV")) if importlib.util.find_spec(mod) is None]
+    if missing:
+        return [item("copy_ref", name, "warn", f"{'・'.join(missing)} が見つからない",
+                     "無くても量産できます。「setup して」と言うと venv に入ります")]
+    from . import transcribe
+    have = transcribe.cached()
+    return [item("copy_ref", name, "ok", f"あり（文字起こしのモデル{'も落としてある' if have else f' 約 {transcribe.MODEL_GB:g} GB は、初めて使うときに落とす'}）")]
 
 
 def check_aviutl() -> list[Row]:
@@ -455,9 +466,9 @@ def run() -> list[Row]:
     rows += check_tools()
     y = check_ytdlp()
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
-    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam()]
+    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_copy_ref()]
     if ws is not None:
-        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_local_bgm() + check_upload() + check_analytics()]
+        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_local_audio() + check_local_audio("se_dirs") + check_upload() + check_analytics()]
     return rows
 
 
