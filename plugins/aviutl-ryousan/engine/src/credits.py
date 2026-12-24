@@ -128,9 +128,9 @@ def credits(path: Path) -> dict:
     not_in_manifest: 目録に無い素材、required: 説明欄から外してはいけない表記。"""
     ps = config.packs()
     entries = manifest(ps)
-    from . import bgm
+    from . import bgm, stock
     music = {t["use"]: t["distributor"] for t in bgm.free_catalog(ps)}
-    lines, sources, unknown = [], [], []
+    lines, sources, unknown, stock_required = [], [], [], []
     links: dict[str, list[str]] = {}
     for f in files_of(path):
         e = entry_for(f, entries)
@@ -138,6 +138,15 @@ def credits(path: Path) -> dict:
             c = bgm.local_credit(f)
             if c and c not in lines:
                 lines.append(c)
+            continue
+        got_from = stock.record_for(f) if e is None else None
+        if got_from is not None:
+            c = got_from["credit"]
+            if c not in lines:
+                lines.append(c)
+            if got_from["credit_required"]:
+                stock_required.append(c)
+            links.setdefault(c, []).extend(u for u in got_from["credit_links"] if u not in links.get(c, []))
             continue
         if e is None:
             # 作業フォルダの声（src.build が作ったもの）は素材ではない
@@ -157,5 +166,6 @@ def credits(path: Path) -> dict:
     lines += required
     required += [e.data["credit"] for e in entries if e.data.get("credit") in lines and _credit_required(e, music)
                  and e.data["credit"] not in required]
+    required += [c for c in dict.fromkeys(stock_required) if c not in required]
     return {"credits": lines, "credit_links": links, "sources": sources, "not_in_manifest": unknown,
             "required": required}

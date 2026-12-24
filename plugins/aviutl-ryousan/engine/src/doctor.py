@@ -203,6 +203,20 @@ def check_copy_ref() -> list[dict]:
     return [item("copy_ref", name, "ok", f"あり（文字起こしのモデル{'も落としてある' if have else f' 約 {transcribe.MODEL_GB:g} GB は、初めて使うときに落とす'}）")]
 
 
+def check_stock() -> list[dict]:
+    from . import stock_api
+    name = "素材の API の鍵（任意。写真・映像を探す）"
+    try:
+        have = stock_api.keys()
+    except RyousanError as e:
+        return [item("stock_keys", name, "warn", str(e), "stock スキルで「素材の API の鍵を入れて」")]
+    label = lambda ks: "・".join(stock_api.SERVICES[k].label for k in ks) or "無し"
+    missing = [k for k in stock_api.KEY_NAMES if k not in have]
+    if not have:
+        return [item("stock_keys", name, "warn", "まだ 1 つも無い（鍵の要らないサービスは使える）", "無くても量産できます。stock スキルで「素材の API の鍵を入れて」")]
+    return [item("stock_keys", name, "ok", f"あり: {label(have)}。まだ: {label(missing)}")]
+
+
 def check_aviutl() -> list[Row]:
     exe = aviutl.find_exe()
     if exe is None:
@@ -466,7 +480,7 @@ def run() -> list[Row]:
     rows += check_tools()
     y = check_ytdlp()
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
-    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_copy_ref()]
+    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_copy_ref() + check_stock()]
     if ws is not None:
         rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_local_audio() + check_local_audio("se_dirs") + check_upload() + check_analytics()]
     return rows
