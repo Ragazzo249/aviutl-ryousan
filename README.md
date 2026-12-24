@@ -4,13 +4,13 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 
 ## 今の状態
 
-**setup（点検）まで。まだ量産はできない。**
+**setup（点検）と、キャラごとの声の切り替えまで。まだ量産はできない。**
 
 | 段 | 中身 | 状態 |
 |---|---|---|
 | C0 | 調査: `.aup2` の書式、親のどのオブジェクトを台詞として扱うかの約束、mp4 の書き出し方法、AquesTalk の呼び方と規約（[docs/調査_C0.md](docs/調査_C0.md)） | 済 |
 | C1 | 骨組み: プラグインの設定、setup の点検 | 済 |
-| C2 | 声: 声のソフトの抽象（VOICEVOX 互換・ゆっくり・ほか）、キャラごとの切り替え | 未 |
+| C2 | 声: 声のソフトの抽象（VOICEVOX 互換・ゆっくり・ほか）、キャラごとの切り替え | 済 |
 | C3 | 組み立て: `.aup2` の読み書き、台詞の差し替えと時刻の追従 | 未 |
 | C4 | 親の登録: AviUtl2 で手で作った親をフォーマットとして登録する | 未 |
 | C5 | 書き出し: mp4 への書き出しと検査 | 未 |
@@ -44,7 +44,44 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 
 Claude Code に話しかけて使う。
 
-- 「setup して」: 設定・AviUtl2・AviUtl2 MCP・ffmpeg を点検して、表で見せる。
+- 「setup して」: 設定・キャラの声と声のソフト・AviUtl2・AviUtl2 MCP・ffmpeg を点検して、表で見せる。
+
+### キャラの声の決め方（決定 P10〜P12）
+
+パックの `pack.json` にキャラごとの声を書く。パックを使う人は同じ声になる。
+
+```json
+{
+  "name": "demo",
+  "characters": {
+    "れいむ": { "voice": { "engine": "aquestalk", "preset": "れいむ" } },
+    "ずんだもん": { "voice": { "engine": "voicevox", "speaker": 3, "speed": 1.1 }, "credit": "VOICEVOX:ずんだもん" }
+  }
+}
+```
+
+この PC だけ声を替えたいときは、作業フォルダの `voices.json` に書く（パックより優先）。
+
+```json
+{
+  "engines": {
+    "voicevox": { "url": "http://127.0.0.1:50021" },
+    "mytts": { "type": "command", "command": ["C:/tools/tts.exe", "--text", "{text}", "--out", "{out}"] }
+  },
+  "characters": {
+    "れいむ": { "voice": { "engine": "voicevox", "speaker": 2 }, "credit": "VOICEVOX:四国めたん" }
+  }
+}
+```
+
+| 声のソフト | 書く項目 |
+|---|---|
+| `voicevox`・`aivisspeech`（VOICEVOX 互換の HTTP） | `speaker`（必須。スタイルの ID）、`speed`・`pitch`・`intonation`・`volume`・`pre`・`post`（任意） |
+| `aquestalk`（AquesTalkPlayer） | `preset`（必須。AquesTalkPlayer のプリセット名）。設定の `aquestalk_player_exe` に AquesTalkPlayer.exe の場所を入れる |
+| `command`（`voices.json` で足したもの） | コマンドの雛形の `{名前}` に入れる値。`{text}`（読み上げる文）と `{out}`（出力の wav）は自動で入る |
+
+- 確かめ方: `python -m src.voices list`（キャラと声のソフトの一覧）、`python -m src.voices say <キャラ> <文>`（試しに作る）、`python -m src.voices speakers`（VOICEVOX の ID の一覧）、`python -m src.voices presets`（AquesTalkPlayer のプリセットの一覧）。
+- **ゆっくり（AquesTalk）**: 個人の非営利は無償。収益化・団体での利用には、アクエストの「使用ライセンス（商用コンテンツ向け）」が要る。
 
 ## ライセンス
 

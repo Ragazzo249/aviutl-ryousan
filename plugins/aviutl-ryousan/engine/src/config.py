@@ -15,7 +15,8 @@ from .errors import RyousanError
 ENV_PREFIX = "CLAUDE_PLUGIN_OPTION_"
 CONFIG_ENV = "AVIUTL_RYOUSAN_CONFIG"
 KEYS = {"workspace_dir": "作業フォルダ", "packs_dir": "素材パックのフォルダ"}
-OPTIONAL_KEYS = {"aviutl2_exe": "AviUtl ExEdit2 の本体（aviutl2.exe）"}
+OPTIONAL_KEYS = {"aviutl2_exe": "AviUtl ExEdit2 の本体（aviutl2.exe）",
+                 "aquestalk_player_exe": "AquesTalkPlayer の本体（AquesTalkPlayer.exe）"}
 PACK_FILE = "pack.json"
 VOICES_FILE = "voices.json"
 # スキル本文の置き換えが効かなかったとき、値がこの形のまま渡ってくる
