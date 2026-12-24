@@ -156,8 +156,9 @@ def _number(v: str | None) -> float | None:
         return None
 
 
-def fit_caption(cap, text: str, scene_width: float) -> str | None:
-    """字幕が幅に収まるよう サイズ を縮める。縮めたら注意の文を返す。"""
+def fit_caption(cap, text: str, scene_width: float, scene_height: float, parent_text: str = "") -> str | None:
+    """字幕が幅（縦書きなら高さ）に収まるよう サイズ を縮める。縮めたら注意の文を返す。
+    幅は見積もりなので、手で仕上げた親の字幕（parent_text）と同じ幅までは収まるとみなす。"""
     eff = cap.effects[0]
     size = eff.get("サイズ")
     try:
@@ -171,11 +172,13 @@ def fit_caption(cap, text: str, scene_width: float) -> str | None:
     em = text_em(text)
     if em <= 0:
         return None
-    fit = scene_width * MAX_TEXT_RATIO / (em * scale)
+    vertical = (eff.get("文字揃え") or "").startswith("縦書")
+    room = max((scene_height if vertical else scene_width) * MAX_TEXT_RATIO, text_em(parent_text) * size_v * scale)
+    fit = room / (em * scale)
     if fit >= size_v:
         return None
     eff.set("サイズ", f"{fit:.2f}")
-    return f"字幕「{text.replace(chr(92) + 'n', '／')}」が幅に収まらないので、サイズを {size_v:g} から {fit:.1f} に縮めた"
+    return f"字幕「{text.replace(chr(92) + 'n', '／')}」が{'高さ' if vertical else '幅'}に収まらないので、サイズを {size_v:g} から {fit:.1f} に縮めた"
 
 
 def prepare(script_path: Path) -> Prepared:
@@ -228,6 +231,8 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     name = script.get("name") or script_path.stem
     checked, extra, pre_notes = None, {}, list(pr.notes)
     objects = doc.objects(p.scene)
+    scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
+    scene_height = float(doc.scenes()[p.scene].get("video.height") or 1080)
     tri_topics = []
     if fmt:
         rep = claims.enforce(claims.examine(script_path.resolve(), pr.said, claims.home_of_format(fmt)))
@@ -243,8 +248,7 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         blocked = contents.load().blocked if swaps else None
         swapped, more = trivia.apply(objects, fmt.data, swaps, ctx, pr.dom.uses("wiki_image"), blocked)
         pre_notes += more
-        scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
-        promo_recs, more = promo.apply(objects, pr.promo_plan, p.fps, scene_width)
+        promo_recs, more = promo.apply(objects, pr.promo_plan, p.fps, scene_width, scene_height)
         pre_notes += more
         if tri_topics or swapped:
             extra["trivia"] = {"topics": tri_topics, "images": swapped}
@@ -262,7 +266,6 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         raise BuildError(f"親の声のレイヤーのキャラ {', '.join(missing)} の声が決まっていません"
                          "（pack.json か作業フォルダの voices.json の characters に書く）")
 
-    scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
     rows, new_lengths, fit_notes = [], [], []
     for ln, e in zip(p.lines, entries):
         caps = _captions_for(ln.index, e, ln)
@@ -275,8 +278,9 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         if caps is not None:
             for c, text in zip(ln.captions, caps):
                 encoded = aup2.encode_text(text)
+                before = c.effects[0].get("テキスト") or ""
                 c.effects[0].set("テキスト", encoded)
-                note = fit_caption(c, encoded, scene_width)
+                note = fit_caption(c, encoded, scene_width, scene_height, before)
                 if note:
                     fit_notes.append(f"{ln.index + 1} 行目の{note}")
         rows.append({"line": ln.index + 1, "character": ln.character, "text": e["text"], "seconds": round(sec, 3),
