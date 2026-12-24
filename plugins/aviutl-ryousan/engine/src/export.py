@@ -34,6 +34,9 @@ MIN_FRAMES = 300
 CPUS_PER_WORKER = 4
 GB_PER_WORKER = 2.5
 KEEP_FREE_GB = 2.0
+# 何も書かないと ffmpeg は BT.601 で変換し、HD の動画を BT.709 とみなす再生側で色がずれる（赤 e4555a が f06257 になる。決定 P42）
+COLOR_ARGS = ("-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+              "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
 
 
 class ExportError(RyousanError):
@@ -152,7 +155,7 @@ def encoder(t: Target, out: Path, ffmpeg: str) -> subprocess.Popen:
     """1 区間の映像だけの mp4。どの区間も同じ設定にし、あとで符号化し直さずにつなぐ。"""
     rate = f"{t.rate.numerator}/{t.rate.denominator}"
     args = [ffmpeg, "-v", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", rate, "-i", "-",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", rate, str(out)]
+            *COLOR_ARGS, "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", rate, str(out)]
     return subprocess.Popen(args, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
 

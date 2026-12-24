@@ -6,7 +6,11 @@ import threading
 import unittest
 import wave
 import zlib
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from src import audio, aup2, export
 from src.mcp import McpError
@@ -269,3 +273,21 @@ class ExportTest(EnvCase):
             raise AssertionError("起動してはいけない")
         with self.assertRaisesRegex(audio.AudioError, "ループ"):
             export.export(p, progress=lambda s: None, launcher=launcher, client_factory=lambda: None)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg が無い")
+def test_colors_survive_as_bt709(tmp_path):
+    """赤が、HD を BT.709 とみなす再生側で元の色に見える（決定 P42）。"""
+    from io import BytesIO
+    from PIL import Image
+    b = BytesIO()
+    Image.new("RGB", (1280, 720), (0xe4, 0x55, 0x5a)).save(b, "PNG")
+    t = SimpleNamespace(rate=Fraction(30))
+    out = tmp_path / "a.mp4"
+    p = export.encoder(t, out, "ffmpeg")
+    p.communicate(b.getvalue() * 3)
+    assert p.returncode == 0
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-frames:v", "1", "-vf",
+                          "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    assert all(abs(a - b) <= 4 for a, b in zip(raw[:3], (0xe4, 0x55, 0x5a))), raw[:3]
