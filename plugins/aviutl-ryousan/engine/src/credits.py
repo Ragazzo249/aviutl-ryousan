@@ -117,11 +117,19 @@ def voice_credits(path: Path, ps: list[config.Pack]) -> list[str]:
     return list(dict.fromkeys(vs[c].credit for c in chars if c in vs and vs[c].credit))
 
 
+def _credit_required(e: Entry, music: dict[str, str]) -> bool:
+    """目録の credit_required か、フリー BGM の配布元の規約が表記を求める曲（目録 music.json の配布元で決まる。決定 P28）。"""
+    from . import bgm
+    return bool(e.data.get("credit_required")) or bgm.credit_required(music.get(e.id))
+
+
 def credits(path: Path) -> dict:
     """credits: 説明欄に出す表記、credit_links: 表記ごとの出典の URL、sources: (ファイル名, 出典, 再配布)、
     not_in_manifest: 目録に無い素材、required: 説明欄から外してはいけない表記。"""
     ps = config.packs()
     entries = manifest(ps)
+    from . import bgm
+    music = {t["use"]: t["distributor"] for t in bgm.free_catalog(ps)}
     lines, sources, unknown = [], [], []
     links: dict[str, list[str]] = {}
     for f in files_of(path):
@@ -142,7 +150,7 @@ def credits(path: Path) -> dict:
             sources.append(row)
     required = [c for c in voice_credits(path, ps) if c not in lines]
     lines += required
-    required += [e.data["credit"] for e in entries if e.data.get("credit_required") and e.data.get("credit") in lines
+    required += [e.data["credit"] for e in entries if e.data.get("credit") in lines and _credit_required(e, music)
                  and e.data["credit"] not in required]
     return {"credits": lines, "credit_links": links, "sources": sources, "not_in_manifest": unknown,
             "required": required}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/music.schema.json",
+  "title": "フリー BGM の目録（素材パックの music.json。1 曲 1 行）",
+  "description": "参考動画から特定して配布元から入れたフリー BGM（python -m src.bgm register。YMM4 版 P114）。音源のファイルはパックに入れず、各自の作業フォルダの bgm/ に置く。出典・規約・クレジットは assets.json の同じ id の行にもある（0.12.0 までのエンジンは assets.json に知らない欄があると読めないので、曲の情報はこのファイルに分けた）",
+  "type": "object",
+  "required": ["version", "tracks"],
+  "properties": {
+    "version": { "const": 1 },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "artist", "distributor", "page_url", "file_name", "sha256", "checked"],
+        "properties": {
+          "id": { "description": "assets.json の行の id（台本の bgm に書く名前）", "type": "string", "pattern": "^[^:]+$" },
+          "title": { "type": "string", "minLength": 1 },
+          "artist": { "type": "string", "minLength": 1 },
+          "distributor": { "description": "配布元（src/bgm_sources.json の id）", "type": "string", "minLength": 1 },
+          "distributor_name": { "type": "string" },
+          "page_url": { "description": "曲の配布ページ", "type": "string", "pattern": "^https://" },
+          "terms_url": { "description": "利用規約のページ", "type": ["string", "null"] },
+          "terms": { "description": "確かめた規約の要点（クレジット・商用・収益化・加工・再配布・コンテンツ ID・自動の取得）", "type": "object", "additionalProperties": { "type": "string" } },
+          "credit": { "description": "説明欄に出す表記（assets.json の credit と同じ）", "type": ["string", "null"] },
+          "file_name": { "description": "作業フォルダの bgm/<配布元>/ の下のファイル名", "type": "string", "minLength": 1 },
+          "sha256": { "description": "登録した音源の中身。ほかのメンバーが落としたファイルと比べる", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "duration_sec": { "type": ["number", "null"] },
+          "checked": { "description": "規約を確かめた日（YYYY-MM-DD）", "type": "string" },
+          "found_in": {
+            "description": "この曲を特定した参考動画",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ref", "how", "date"],
+              "properties": {
+                "ref": { "type": "string" }, "how": { "type": "string" }, "date": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

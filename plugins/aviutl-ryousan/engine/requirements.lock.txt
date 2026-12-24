@@ -1,5 +1,6 @@
 # 量産エンジンの実行時の依存（setup スキルが ${CLAUDE_PLUGIN_DATA}/venv に入れる。決定 P20）
 # yt-dlp は lock に入れず、setup のたびに最新を入れる
+# shazamio は参考の BGM の指紋照合（決定 P28）。aiohttp・pydantic などはその推移的な依存
 attrs==26.1.0
 pillow==13.0.0
 jsonschema==4.26.0
@@ -7,3 +8,18 @@ jsonschema-specifications==2025.9.1
 referencing==0.37.0
 rpds-py==2026.9.1
 typing_extensions==4.16.0
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiohttp-retry==2.9.1
+aiosignal==1.4.0
+annotated-types==0.8.0
+frozenlist==1.8.0
+idna==3.22
+multidict==7.3.0
+propcache==0.5.4
+pydantic==2.14.4
+pydantic_core==2.50.5
+shazamio==0.9.0
+shazamio-core==2.0.0
+typing-inspection==0.4.5
+yarl==1.25.1
