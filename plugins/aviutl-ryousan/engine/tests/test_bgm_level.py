@@ -247,11 +247,11 @@ def test_settings_cli_and_doctor(env, tmp_path, capsys):
     config.save_json(config.pc_path(), d)
     config.set_pc(["bgm_gap_db=8"])
     assert load_json(config.pc_path(), "設定")["opening"] == {"default": True} and config.pc_setting("bgm_gap_db") == 8
-    assert doctor.check_local_bgm()[0]["status"] == "ok"
+    assert doctor.check_local_audio()[0]["status"] == "ok"
     shutil.rmtree(env.songs)
-    assert doctor.check_local_bgm()[0]["status"] == "warn"
+    assert doctor.check_local_audio()[0]["status"] == "warn"
     config.set_pc(["bgm_dirs="])
-    assert doctor.check_local_bgm() == []
+    assert doctor.check_local_audio() == []
 
 
 # --- 参考の音との照合 ---
