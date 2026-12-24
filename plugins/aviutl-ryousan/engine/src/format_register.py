@@ -29,6 +29,7 @@ from .voice import voices
 
 RIGHTS = ("yes", "internal", "no")
 VOICE_SOURCE = "親の声（量産のたびに差し替わる）"
+MC_SOUNDS = Path("${MC_SOUNDS}")  # plan の写し先の印: パックに写さず ${MC_SOUNDS} で指す
 
 
 class RegisterError(RyousanError):
@@ -120,6 +121,10 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
             if credits.is_under(src, str(pk.dir)):
                 plan.append((e, src, None, {"voice": True} if o.id in voice_ids else None))
                 continue
+            if credits.is_under(src, str(config.mc_sounds_dir())):
+                # Minecraft の効果音はパックで配らない。各自が取り出したものを指す（決定 P26）
+                plan.append((e, src, MC_SOUNDS, None))
+                continue
             key = credits.norm(src)
             if key in seen:
                 # 同じ素材は 1 回だけ写し、目録にも 1 行だけ足す
@@ -153,6 +158,10 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
     notes = []
     rows = []
     for e, src, to, row in plan:
+        if to is MC_SOUNDS:
+            rel = Path(src).resolve().relative_to(config.mc_sounds_dir().resolve())
+            e.set("ファイル", "${MC_SOUNDS}\\" + str(rel))
+            continue
         if to is None:
             # 親の声は量産のたびに差し替わるので、目録に無くてもよい
             if not row and credits.entry_for(src, entries) is None:

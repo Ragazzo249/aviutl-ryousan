@@ -37,7 +37,12 @@ def env(tmp_path, monkeypatch):
 
 
 def _profile(**kw) -> dict:
-    return {**copy.deepcopy(GOOD), "sources": SOURCES, "rulings": RULINGS, **kw}
+    # mini には告知の枠が無いと確かめた印（mych は minipack を名指しするので、印か当て方の promo が要る）
+    return {**copy.deepcopy(GOOD), "sources": SOURCES, "rulings": RULINGS, "formats_without_promo": ["mini"], **kw}
+
+
+FILL = {"version": 1, "format": "mini",
+        "promo": {"lines": {"L01": "name_lead"}, "items": [{"slot": "name_voice", "frame": 45, "layer": 3, "parent_file": "pon.wav"}]}}
 
 
 def _setup(env, rules: bool = True, **kw):
@@ -95,10 +100,15 @@ def test_script_with_a_parent_is_not_checked(env, capsys):
 def test_new_pack_before_the_interview_says_so_but_the_engine_does_not_stop(env, capsys):
     """聞き取りの前の新しいパックは、check が 2（聞き取りがまだ）。組み立てを止めるのはスキルの interview ready（YMM4 版 P339）。"""
     channel_pack(env)
+    (env.pack / "formats" / "mini.fill.json").write_text(json.dumps(FILL), encoding="utf-8")
     s = _script(env)
+    data = json.loads(s.read_text(encoding="utf-8"))
+    data["lines"][0] = None  # 告知の中身が埋める行
+    s.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     rc, out = _check(capsys, s)
     assert rc == 2 and "検査できません: チャンネルのパック mych は聞き取りがまだです" in out
-    assert _build(capsys, s)[0] == 0 and _out(env).exists()
+    rc, out = _build(capsys, s)
+    assert rc == 0 and _out(env).exists() and "告知: ミニちゃんねる" in out
 
 
 # --- 受け入れ条件 ---
@@ -252,6 +262,23 @@ def test_user_words_need_the_date_and_are_shown(env, capsys):
     assert rc == 0 and "| L02 | 事実 | コースは 15 ある | owner（利用者の言葉） |" in out
     rc, out = _build(capsys, s)
     assert rc == 0 and "利用者の言葉: 行 L02「コースは 15 ある」（量産の質問 2026-12-03）" in out
+
+
+def test_promo_lines_need_no_record_but_are_held_to_the_rulings(env, capsys):
+    """告知の中身が埋めた行（L01）は聞き取りで出どころを確かめたので記録は要らない。裁定は当てる。"""
+    d = _setup(env, formats_without_promo=[])
+    (env.pack / "formats" / "mini.fill.json").write_text(json.dumps(FILL), encoding="utf-8")
+    s = _script(env)
+    data = json.loads(s.read_text(encoding="utf-8"))
+    data["lines"][0] = None
+    s.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _claims(s, FACT)
+    assert _check(capsys, s)[0] == 0
+    pk = json.loads((d / config.PACK_FILE).read_text(encoding="utf-8"))
+    pk["promo"]["lines"]["name_lead"]["text"] = "CPUの勝率は7割"
+    (d / config.PACK_FILE).write_text(json.dumps(pk, ensure_ascii=False), encoding="utf-8")
+    rc, out = _check(capsys, s)
+    assert rc == 1 and "行 L01「CPUの勝率は7割」: 「CPU の勝率」は言わないと裁定しています" in out
 
 
 def test_mcp_source_checks_only_the_shape(env, capsys):

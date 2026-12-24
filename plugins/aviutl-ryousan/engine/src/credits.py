@@ -1,7 +1,7 @@
 """`.aup2` が使う素材のクレジットと出典（投稿の説明欄・投稿先の決め方。決定 P19）。
 
 素材の目録はパックの assets.json（YMM4 版と同じ形。assets[].path・credit・source・redistribute）。
-path の変数は ${PACK}・${WORKSPACE} だけを展開する（ほかの変数の行は照らし合わせに使わない）。
+path の変数は ${PACK}・${WORKSPACE}・${MC_SOUNDS} だけを展開する（ほかの変数の行は照らし合わせに使わない）。
 キャラの声は、声のレイヤー（声:<キャラ>）のキャラの credit を足す。声のクレジットは表記が必須として扱う。
 """
 from __future__ import annotations
@@ -66,6 +66,8 @@ def _expand(s: str, pack: config.Pack) -> str | None:
             return str(pack.dir)
         if m.group(1) == "WORKSPACE":
             return str(config.workspace_dir())
+        if m.group(1) == "MC_SOUNDS":
+            return str(config.mc_sounds_dir())
         raise KeyError(m.group(1))
     try:
         s = VAR.sub(rep, s)

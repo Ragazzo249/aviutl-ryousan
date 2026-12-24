@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/fill.schema.json",
+  "title": "題材の当て方（フォーマットの隣の <フォーマット名>.fill.json。YMM4 版 P244・P248）",
+  "description": "題材ファイル（schemas/topics.schema.json）の文と絵を、フォーマットのどの行・どの枠に当てるか（topics・lines）と、パックの告知の中身（pack.json の promo。schemas/promo.schema.json）を告知の枠のどの行・どの部品に当てるか（promo）。*.format.json は変えずに、フォーマットと同じフォルダ（か作業フォルダの formats/）に置く。古い版のエンジンは読まない",
+  "type": "object",
+  "required": ["version", "format"],
+  "anyOf": [{ "required": ["topics"] }, { "required": ["promo"] }],
+  "properties": {
+    "version": { "const": 1 },
+    "format": { "description": "フォーマットの名前（ファイル名 <format>.fill.json と同じ）", "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" },
+    "note": { "type": "string" },
+    "topics": {
+      "description": "フォーマットの trivia.topics ごとの当て方。小ネタの行と画像の枠は、すべて書く（親の台詞・絵が残らないように）",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["topic", "lines", "images"],
+        "properties": {
+          "topic": { "description": "フォーマットの trivia.topics の id", "type": "string", "minLength": 1 },
+          "lines": {
+            "description": "行の id → 題材の lines の役割の名前",
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" }
+          },
+          "images": {
+            "description": "画像の枠（trivia.images の slot）→ 題材の images の役割の名前。同じ役割を何枠に当ててもよい",
+            "type": "object",
+            "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" }
+          },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "lines": {
+      "description": "小ネタの外の行 → 題材ファイルの lines の役割の名前（小ネタの後の反応など）",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" }
+    },
+    "promo": {
+      "description": "告知の枠（YMM4 版 P232）の当て方（YMM4 版 P248・P249）。パックの pack.json に promo があるときだけ働き、無ければ親の告知がそのまま残る。告知の枠の行と部品は、すべて書く（親の告知が残らないように）",
+      "type": "object",
+      "required": ["lines", "items"],
+      "properties": {
+        "lines": {
+          "description": "告知の枠の行の id → 告知の lines の役割の名前。固定の行（名乗りなど）も告知の台詞に替える（YMM4 版 P278）",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" }
+        },
+        "items": {
+          "description": "告知の枠の部品 → 告知の slots の名前。親のオブジェクトを frame・layer（.aup2 の値。どちらも 0 始まり。frame は始まりのフレーム）で指す（同じレイヤーにオブジェクトは重ならないので 1 つに決まる）。parent_file・parent_text を書けば、親が変わって別のアイテムを指していないかを照合する",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["slot", "frame", "layer"],
+            "not": { "required": ["parent_file", "parent_text"] },
+            "properties": {
+              "slot": { "description": "告知の slots の名前", "type": "string", "pattern": "^[A-Za-z0-9_\\-]+$" },
+              "frame": { "description": "親での頭（フレーム）", "type": "integer", "minimum": 0 },
+              "layer": { "type": "integer", "minimum": 0 },
+              "parent_file": { "description": "親の画像・音声・動画のファイル名（画像ファイル・音声ファイル・動画ファイルのオブジェクト）", "type": "string", "minLength": 1 },
+              "parent_text": { "description": "親のテキストのオブジェクトの文字（照合用。改行の形と制御文字は問わない）。公開しない値（アドレスなど）が書かれた札では省く", "type": "string", "minLength": 1 },
+              "note": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
