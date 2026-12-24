@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import agy as agy_mod, aviutl, config, titles, upload, youtube
+from . import aviutl, config, titles, upload, youtube
 from .voice import voices
 from .voice.engines import aquestalk_presets, ping
 from .errors import RyousanError
@@ -444,22 +444,6 @@ def check_ytdlp() -> dict:
                 "" if ver else f"壊れているかもしれません。{titles.YTDLP_UPDATE}")
 
 
-def check_agy() -> list[dict]:
-    name = "Gemini（agy。任意。参考ショートの判定）"
-    found = agy_mod.find_agy()
-    if found:
-        # 見つかっても、認証・契約・モデルの名前で使えないことがある（そのとき参考探しは判定を飛ばす）
-        usable, why = agy_mod.agy_availability()
-        if usable:
-            return [item("agy", name, "ok", found)]
-        return [item("agy", name, "warn", f"{found}（使えない: {why}）",
-                     "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で出す）。"
-                     "agy を一度起動してログインし、使えるモデルを確かめてください")]
-    return [item("agy", name, "warn", "見つからない",
-                 "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で出す）。"
-                 "入れたら PATH に置くか %LOCALAPPDATA%\\agy\\bin に置いてください")]
-
-
 def run() -> list[Row]:
     rows = [check_python()]
     dir_rows, ws, pk = check_dirs()
@@ -471,7 +455,7 @@ def run() -> list[Row]:
     rows += check_tools()
     y = check_ytdlp()
     rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
-    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam() + check_agy()]
+    rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_shazam()]
     if ws is not None:
         rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_local_bgm() + check_upload() + check_analytics()]
     return rows

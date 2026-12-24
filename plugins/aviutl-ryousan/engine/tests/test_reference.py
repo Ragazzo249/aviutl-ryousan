@@ -1,15 +1,17 @@
-"""参考ショートの探索（src.reference。決定 P143〜P152）のテスト。yt-dlp・agy・ffmpeg は偽物に差し替える。"""
+"""参考ショートの探索（src.reference。決定 P27・P31）のテスト。yt-dlp・ffmpeg は偽物に差し替える。"""
 import datetime as dt
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from src import config, doctor, reference as ref
+from src import config, reference as ref
 
 TODAY = dt.date(2026, 11, 22)
-O = ref.Opts(sleep=0, list_workers=1, parallel=2)
+O = ref.Opts(sleep=0, list_workers=1)
 
 
 # --- 数・ID ---
@@ -94,60 +96,38 @@ def test_make_record_scores_growth():
     assert r["auto_score"] == 2.5 and r["url"] == "https://www.youtube.com/shorts/aaaaaaaaaaa"
 
 
-# --- 判定の JSON ---
+# --- 判定 ---
 
-def _judge(answer="使える", score=8, share=7, overall=8, received="映像+音声", topic="いいえ"):
-    return {"received": received, "edit": {"cut": 7, "caption": 7, "visual": 7, "sound": 7, "motion": 7, "structure": 8,
-                                           "overall": overall, "evidence": "0〜2 秒で…"},
-            "topic_reliant": {"share": share, "answer": topic, "evidence": "素の録画では…"},
-            "usable": {"answer": answer, "score": score, "reason": "構成が…"}}
-
-
-def _resp(d):
-    return "前置き\nJSON_BEGIN\n" + json.dumps(d, ensure_ascii=False) + "\nJSON_END\n"
+def _judge(overall=8, reliant="いいえ", score=8, share=7):
+    return {"edit": {"cut": 7, "caption": 7, "visual": 7, "motion": 0, "structure": 8, "overall": overall},
+            "edit_evidence": "1〜3 コマ目で…", "topic": {"share": share, "reliant": reliant},
+            "topic_evidence": "素の録画では…", "score": score, "reason": "構成が…"}
 
 
-def test_parse_judge_ok_and_fenced():
-    j, why = ref.parse_judge(_resp(_judge()))
-    assert why == "" and j["usable"] == {"answer": "使える", "score": 8, "reason": "構成が…"}
-    assert j["topic_reliant"]["share"] == 7 and j["edit"]["overall"] == 8
-    j, _ = ref.parse_judge("```json\n" + json.dumps(_judge("使えない")) + "\n```")
-    assert j["usable"]["answer"] == "使えない"
+@pytest.mark.parametrize("kw,usable", [({}, True), ({"overall": 7}, True), ({"overall": 6}, False),
+                                       ({"reliant": "はい"}, False), ({"reliant": "不明"}, True)])
+def test_engine_decides_usable(kw, usable):
+    j, why = ref.parse_judge(_judge(**kw))
+    assert why == "" and j["usable"] is usable
 
 
-@pytest.mark.parametrize("text,why", [
-    ("", "JSON が無い"),
-    ("判定できませんでした", "JSON が無い"),
-    ('JSON_BEGIN\n{"received": "映像+音声", "edit": {\nJSON_END', "JSON が壊れている"),
-    ('{"received": "映像+音声"}', "JSON の項目が足りない"),
-    (_resp(_judge() | {"edit": _judge()["edit"] | {"cut": "速い"}}), "JSON の項目が足りない・型が違う"),
-    (_resp(_judge(score=11)), "値が決まりの外: usable.score"),
-    (_resp(_judge(share=-1)), "値が決まりの外: topic_reliant.share"),
-    (_resp(_judge(answer="たぶん")), "値が決まりの外: usable.answer"),
-    (_resp(_judge(received="見た")), "値が決まりの外: received"),
-    (_resp(_judge(topic="多少")), "値が決まりの外: topic_reliant.answer"),
+@pytest.mark.parametrize("d,why", [
+    ("使える", "判定が { } の形ではない"),
+    ({"edit": {}}, "edit か topic が無い"),
+    (_judge() | {"edit": _judge()["edit"] | {"cut": "速い"}}, "edit.cut"),
+    (_judge(overall=0), "edit.overall"),
+    (_judge(score=11), "score"),
+    (_judge(score=True), "score"),
+    (_judge(share=-1), "topic.share"),
+    (_judge(reliant="多少"), "topic.reliant"),
+    (_judge() | {"reason": " "}, "reason"),
 ])
-def test_parse_judge_rejects(text, why):
-    j, err = ref.parse_judge(text)
-    assert j is None and err.startswith(why)
+def test_parse_judge_rejects(d, why):
+    j, err = ref.parse_judge(d)
+    assert j is None and why in err
 
 
-def _round(answer, status="ok"):
-    return {"status": status, "judge": _judge(answer) if status == "ok" else None}
-
-
-def test_combine_and_rank():
-    assert ref.combine([_round("使える"), _round("使える")], 2) == "使える"
-    assert ref.combine([_round("使える")], 2) == "未定"
-    assert ref.combine([_round("使えない")], 2) == "使えない"
-    assert ref.combine([_round("使える"), _round("使えない")], 2) == "使えない"
-    assert ref.combine([_round(None, "parse_error")], 2) == "未定"
-    assert ref.combine([], 2) == "未定"
-    assert ref.rank_key([_round("使える"), _round(None, "agy_error")]) == [8, 7, 8]
-    assert ref.rank_key([]) == [-1, -1, -1]
-
-
-# --- 偽の YouTube と agy ---
+# --- 偽の YouTube と判定 ---
 
 def _vid(n: int) -> str:
     return f"vid{n:08d}"
@@ -208,111 +188,133 @@ def fake_sheet(mp4, dur, out_dir):
     return p
 
 
-class FakeAgy:
-    """題に「良」があれば使える、「壊」なら壊れた JSON、それ以外は使えない。見せられた題を記録する。"""
-
-    def __init__(self):
-        self.calls = []
-
-    def __call__(self, agy, folder, text, model):
-        assert [p.name for p in Path(folder).iterdir()] == ["v.mp4"]  # 見せるのは mp4 だけ
-        self.calls.append(text)
-        if "壊" in text:
-            return 'JSON_BEGIN\n{"received": "映像+音声", "edit": {"cut": \nJSON_END', ""
-        return _resp(_judge("使える" if "良" in text else "使えない", score=8 if "良" in text else 3)), ""
-
-
-def _deps(yt, agy=True, runner=None):
-    return ref.Deps(yt=yt, agy="agy" if agy else None, agy_why="使える" if agy else "agy が見つからない（テスト）",
-                    runner=runner or FakeAgy(), today=TODAY, sheet=fake_sheet, probe=fake_probe)
+def _deps(yt):
+    return ref.Deps(yt=yt, today=TODAY, sheet=fake_sheet, probe=fake_probe, cuts=lambda mp4: 9)
 
 
 GOOD = {i: f"マイクラ 小ネタ 良い編集 {i}" for i in (1, 3, 4, 6, 7)}
 
 
-def test_find_shows_picks_then_excludes_them_next_time(tmp_path):
+def _write(out, **over):
+    """判定を書く。題に「良」があれば使える、無ければ使えない。over で本ごとに替える（None なら書かない）。"""
+    doc = {r["id"]: _judge() if "良" in r["title"] else _judge(overall=4, score=3) for r in out["pending"]}
+    doc = {k: v for k, v in (doc | over).items() if v is not None}
+    (Path(out["run_dir"]) / ref.JUDGE_FILE).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+
+def _opts(**kw):
+    return ref.Opts(**{**O.__dict__, **kw})
+
+
+def _round(yt, base, o=O, **over):
+    rc, out = ref.find(o, _deps(yt), base)
+    out["run"] = _unique(base, out)
+    _write(out, **over)
+    rc, res, judged = ref.pick(out["run"], base)
+    return rc, out, res
+
+
+def _unique(base, out):
+    """回の名前は秒までなので、テストの中で続けて流した回が重ならないよう番号に替える。"""
+    old = Path(out["run_dir"])
+    name = f"20261122-{len(list((base / 'runs').iterdir())):06d}"
+    out["run_dir"] = str(old.rename(base / "runs" / name))
+    return name
+
+
+def test_find_prepares_sheets_without_showing_numbers(tmp_path):
+    rc, out = ref.find(_opts(max_judge=4), _deps(FakeYT(n=10, titles=GOOD)), tmp_path)
+    assert rc == 0 and [r["id"] for r in out["pending"]] == [_vid(i) for i in range(4)]
+    assert all(Path(r["sheet"]).is_file() and r["cuts"] == 9 for r in out["pending"])
+    text = ref.render_pending(out)
+    assert "カットの数: 9 回" in text and f"reference pick {out['run']}" in text and "reference_judge.md" in text
+    # 再生数・伸び・チャンネルは、判定が引きずられるので出さない
+    assert not any(w in text for w in ("再生", "倍", "100,000", "100000", "ch0"))
+    assert not (tmp_path / "shown.jsonl").exists()
+
+
+def test_pick_shows_picks_then_excludes_them_next_time(tmp_path):
     yt = FakeYT(n=10, titles=GOOD)
-    agy = FakeAgy()
-    rc, out = ref.find(ref.Opts(**{**O.__dict__, "want": 3}), _deps(yt, runner=agy), tmp_path)
-    assert rc == 0, out["notes"]
-    first = [p["id"] for p in out["picks"]]
-    assert first == [_vid(1), _vid(3), _vid(4)] and all(p["_kind"] == "推し" for p in out["picks"])
-    assert all(Path(p["sheet"]).is_file() for p in out["picks"])
-    # 1 回目が「使えない」なら 2 回目は流さない: 判定した 0〜5 のうち使える 1・3・4 だけ 2 回
-    assert len(agy.calls) == 6 + 3
+    rc, out, res = _round(yt, tmp_path, _opts(want=3, max_judge=6))
+    assert rc == 0, res["notes"]
+    first = [p["id"] for p in res["picks"]]
+    assert first == [_vid(1), _vid(3), _vid(4)] and {p["kind"] for p in res["picks"]} == {"推し"}
     shown = [json.loads(x) for x in (tmp_path / "shown.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [s["id"] for s in shown] == first and {s["kind"] for s in shown} == {"推し"}
-    assert (Path(out["run_dir"]) / "候補.md").is_file()
+    assert [s["id"] for s in shown] == first and {s["by"] for s in shown} == {"claude"}
+    text = (Path(out["run_dir"]) / "候補.md").read_text(encoding="utf-8")
+    assert "音は見ていない" in text and "1〜3 コマ目で…" in text and "カットの数: 9 回" in text
     # 使えない本の mp4 は消し、推しの mp4 は観察用に残す
     assert not (tmp_path / "videos" / _vid(0)).exists() and (tmp_path / "videos" / _vid(1) / f"{_vid(1)}.mp4").is_file()
 
-    agy2 = FakeAgy()
-    rc, out2 = ref.find(ref.Opts(**{**O.__dict__, "want": 3}), _deps(yt, runner=agy2), tmp_path)
-    second = [p["id"] for p in out2["picks"]]
-    assert not set(first) & set(second)
-    assert second[:2] == [_vid(6), _vid(7)]
-    # 判定済みの本は判定し直さない
-    assert not any(f"良い編集 {i}" in t for t in agy2.calls for i in (1, 3, 4))
+    rc, out2 = ref.find(_opts(want=3, max_judge=6), _deps(yt), tmp_path)
+    ids = {r["id"] for r in out2["pending"]}
+    assert not ids & {_vid(i) for i in range(6)} and {_vid(6), _vid(7)} <= ids  # 見せた本・判定済みの本は出さない
 
 
-def test_find_carries_over_extra_picks_without_rejudging(tmp_path):
-    yt = FakeYT(n=10, titles=GOOD)
-    o = ref.Opts(**{**O.__dict__, "want": 1, "min_show": 1, "parallel": 4})
+def test_pick_twice_does_not_record_twice(tmp_path):
+    rc, out, res = _round(FakeYT(n=5, titles=GOOD), tmp_path)
+    before = (tmp_path / "shown.jsonl").read_bytes()
+    rc2, res2, judged = ref.pick(out["run"], tmp_path)
+    assert (rc2, res2["picks"]) == (rc, res["picks"]) and (tmp_path / "shown.jsonl").read_bytes() == before
+    assert res["picks"][0]["title"] in ref.render(res2, judged, tmp_path)
+
+
+def test_extra_picks_are_carried_over_without_rejudging(tmp_path):
+    yt = FakeYT(n=5, titles=GOOD)
+    o = _opts(want=1, min_show=1)
+    rc, out, res = _round(yt, tmp_path, o)
+    assert [p["id"] for p in res["picks"]] == [_vid(1)]
     rc, out = ref.find(o, _deps(yt), tmp_path)
-    assert [p["id"] for p in out["picks"]] == [_vid(1)]
-    agy2 = FakeAgy()
-    rc, out = ref.find(o, _deps(yt, runner=agy2), tmp_path)
-    assert [p["id"] for p in out["picks"]] == [_vid(3)] and agy2.calls == []  # 前の回の推しの持ち越し
+    assert out["pending"] == [] and out["carried"] == [_vid(3), _vid(4)]
+    assert "まだ見せていない本が 2 本" in ref.render_pending(out)
+    rc, res, _ = ref.pick(_unique(tmp_path, out), tmp_path)  # 判定待ちが無ければ、判定のファイルは要らない
+    assert rc == 0 and [p["id"] for p in res["picks"]] == [_vid(3)]
 
 
-def test_find_without_agy_lists_by_growth(tmp_path):
-    yt = FakeYT(n=6)
-    rc, out = ref.find(O, _deps(yt, agy=False), tmp_path)
-    assert rc == 2
-    assert out["notes"][0].startswith("Gemini（agy）が使えないため判定を飛ばし、伸びの順で出しました（agy が見つからない")
-    assert [p["id"] for p in out["picks"]] == [_vid(i) for i in range(5)]
-    assert {p["_kind"] for p in out["picks"]} == {"伸びの順"} and out["judge"] is None
-    assert "伸びの順（Gemini の判定を飛ばした）" in (Path(out["run_dir"]) / "候補.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("over,why", [
+    ({_vid(1): None}, "判定が無い"), ({_vid(1): _judge(score=99)}, "score"), ({"zzzzzzzzzzz": _judge()}, "判定待ちに無い ID")])
+def test_pick_stops_without_recording_when_a_judgement_is_wrong(tmp_path, over, why):
+    rc, out = ref.find(O, _deps(FakeYT(n=4, titles=GOOD)), tmp_path)
+    with pytest.raises(ref.RyousanError, match="判定がありません"):
+        ref.pick(out["run"], tmp_path)
+    _write(out, **over)
+    with pytest.raises(ref.RyousanError, match=why):
+        ref.pick(out["run"], tmp_path)
+    assert not (tmp_path / "shown.jsonl").exists() and not (tmp_path / "judge.json").exists()
+    _write(out)
+    assert ref.pick(out["run"], tmp_path)[1]["picks"]  # 直せば続きから進む
+
+
+@pytest.mark.parametrize("run", ["20200101-000000", "../videos", ""])
+def test_pick_unknown_run(tmp_path, run):
+    with pytest.raises(ref.RyousanError, match="判定待ちの回がありません"):
+        ref.pick(run, tmp_path)
 
 
 def test_find_with_zero_search_results(tmp_path):
     rc, out = ref.find(O, _deps(FakeYT(empty=True)), tmp_path)
-    assert rc == 3 and out["picks"] == [] and "検索結果が 0 件" in out["notes"][0]
-    assert not (tmp_path / "shown.jsonl").exists()
+    assert rc == 3 and out["pending"] == [] and "検索結果が 0 件" in out["notes"][0]
+    assert not (tmp_path / "runs").exists()
 
 
 def test_find_drops_deleted_long_and_undownloadable(tmp_path):
     yt = FakeYT(n=8, titles=GOOD, broken=[_vid(1)], long=[_vid(3)], fail_dl=[_vid(4)])
-    rc, out = ref.find(O, _deps(yt), tmp_path)
+    deps = _deps(yt)
+    deps.sheet = lambda mp4, dur, d: None if d.name == _vid(5) else fake_sheet(mp4, dur, d)
+    rc, out = ref.find(O, deps, tmp_path)
     why = {d["id"]: (d["stage"], d["why"]) for d in out["dropped"]}
     assert why[_vid(1)] == ("詳細", "yt-dlp が失敗しました。yt-dlp: ERROR: [youtube] x: Video unavailable")
     assert why[_vid(3)] == ("詳細", "長さ 75 秒")
-    assert why[_vid(4)][0] == "取得"
-    picked = [p["id"] for p in out["picks"]]
-    assert picked[:2] == [_vid(6), _vid(7)] and not {_vid(1), _vid(3), _vid(4)} & set(picked)
+    assert why[_vid(4)][0] == "取得" and why[_vid(5)] == ("取得", "コマ画像を作れない")
+    assert [r["id"] for r in out["pending"]] == [_vid(0), _vid(2), _vid(6), _vid(7)]
 
 
-def test_find_fills_with_best_rejected_when_few_picks(tmp_path):
-    yt = FakeYT(n=6, titles={2: "マイクラ 小ネタ 良い編集 2"})
-    rc, out = ref.find(O, _deps(yt), tmp_path)
-    assert rc == 2 and [p["_kind"] for p in out["picks"]] == ["推し", "補い", "補い"]
-    assert out["picks"][0]["id"] == _vid(2) and "補いとして足しました" in " ".join(out["notes"])
-
-
-def test_find_broken_gemini_json_is_undecided_and_retried(tmp_path):
-    yt = FakeYT(n=4, titles={0: "マイクラ 小ネタ 壊れる 0", 1: "マイクラ 小ネタ 良い編集 1"})
-    agy = FakeAgy()
-    rc, out = ref.find(O, _deps(yt, runner=agy), tmp_path)
-    assert rc == 2 and sum("壊れる" in t for t in agy.calls) == 2  # 1 回取り直して未定
-    assert "読めなかった・失敗した回が 1 回" in " ".join(out["notes"])
-    judged = ref.load_judged(tmp_path, ref.load_prompt()[1])
-    assert _vid(0) not in judged and judged[_vid(1)]["final"] == "使える"  # 未定は記録せず次の回に判定し直す
-
-
-def test_find_falls_back_to_growth_when_every_judge_fails(tmp_path):
-    rc, out = ref.find(O, _deps(FakeYT(n=3, titles={i: f"マイクラ 壊れる {i}" for i in range(3)})), tmp_path)
-    assert rc == 2 and [p["_kind"] for p in out["picks"]] == ["伸びの順"] * 3
-    assert "Gemini の判定がすべて失敗したので、伸びの順で出しました" in out["notes"]
+def test_pick_fills_with_best_rejected_when_few_picks(tmp_path):
+    rc, out, res = _round(FakeYT(n=6, titles={2: "マイクラ 小ネタ 良い編集 2"}), tmp_path,
+                          **{_vid(4): _judge(overall=6, score=6)})
+    assert rc == 2 and [p["kind"] for p in res["picks"]] == ["推し", "補い", "補い"]
+    assert [p["id"] for p in res["picks"]][:2] == [_vid(2), _vid(4)] and "補いとして足しました" in " ".join(res["notes"])
+    assert (tmp_path / "videos" / _vid(4)).is_dir()  # 見せた本の mp4 は残す
 
 
 def test_exclude_list_and_own_search_file(tmp_path):
@@ -324,23 +326,35 @@ def test_exclude_list_and_own_search_file(tmp_path):
     terms = ref.search_terms(tmp_path)
     assert terms["queries"] == ["マイクラ 建築"] and len(terms["hashtags"]) == 6
     assert terms["exclude"] == {_vid(0)}
-    rc, out = ref.find(O, _deps(FakeYT(n=3), agy=False), tmp_path)
-    assert _vid(0) not in [p["id"] for p in out["picks"]]
+    rc, out = ref.find(O, _deps(FakeYT(n=3)), tmp_path)
+    assert _vid(0) not in [r["id"] for r in out["pending"]]
     assert ("種", "既存の参考") in {(d["stage"], d["why"]) for d in out["dropped"] if d["id"] == _vid(0)}
 
 
-def test_prompt_is_the_fixed_v2_without_specific_videos():
-    text, sha = ref.load_prompt()
-    assert "{title}" in text and "{duration}" in text and "JSON_BEGIN" in text
-    assert not re.search(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-])", text)  # 特定の動画の ID を入れない
-    text.format(title="題", duration=30)
+def test_criteria_name_the_genre_and_no_specific_video():
+    text, sha = ref.load_criteria("料理")
+    assert "分野: 料理" in text and "{genre}" not in text and sha != ref.load_criteria()[1]
+    assert not re.search(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-])", text.replace("topic_evidence", ""))
+    sample = json.loads(re.search(r"```json\n(.*?)```", text, re.S).group(1))
+    assert ref.parse_judge(next(iter(sample.values())))[1] == ""  # 基準に載せた書き方の例が、検査を通る
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg が無い")
+def test_count_cuts_and_sheet_on_a_real_video(tmp_path):
+    p = tmp_path / "v.mp4"
+    parts = "".join(f"color=c={c}:s=180x320:d=2:r=30[c{i}];" for i, c in enumerate(["red", "blue", "white"]))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-filter_complex", parts + "[c0][c1][c2]concat=n=3[v]", "-map", "[v]",
+                    "-pix_fmt", "yuv420p", str(p)], check=True)
+    assert ref.count_cuts(p) == 2
+    assert ref.contact_sheet(p, 6.0, tmp_path / "out").is_file()
+    assert ref.count_cuts(tmp_path / "無い.mp4") is None
 
 
 # --- 利用者の判定と集計 ---
 
 def test_verdicts_mark_seen_and_tally_precision(tmp_path):
-    rc, out = ref.find(O, _deps(FakeYT(n=10, titles=GOOD)), tmp_path)
-    ids = [p["id"] for p in out["picks"]]
+    rc, out, res = _round(FakeYT(n=10, titles=GOOD), tmp_path)
+    ids = [p["id"] for p in res["picks"]]
     ref.record_verdict(tmp_path, ref.short_url(ids[0]), "良い", "字幕のテンポが良い")
     ref.record_verdict(tmp_path, ids[1], "ダメ", "シンプルに編集の質が低い")
     ref.record_verdict(tmp_path, ids[2], "good", "")
@@ -354,12 +368,23 @@ def test_verdicts_mark_seen_and_tally_precision(tmp_path):
     assert t["kinds"]["推し"] == {"良い": 3, "ダメ": 0, "未判定": len(ids) - 3}
     assert len(t["outside"]) == 1 and "zzzzzzzzzzz" in ref.seen_ids(tmp_path)
     text = ref.stats_text(t)
-    assert "**Gemini の推しの当たり: 3/3（100%）**" in text and "シンプルに編集の質が低い" not in text
+    assert "**推しの当たり: 3/3（100%）**" in text and "シンプルに編集の質が低い" not in text
     assert "見直したら良い" in text and "候補として見せていない本の判定: 1 本" in text
 
 
 def test_stats_without_records(tmp_path):
-    assert "Gemini の推しの当たり: まだ判定が無い" in ref.stats_text(ref.tally(tmp_path))
+    assert "推しの当たり: まだ判定が無い" in ref.stats_text(ref.tally(tmp_path))
+
+
+def test_old_gemini_records_do_not_mix_into_the_hit_rate(tmp_path):
+    (tmp_path / "shown.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in [
+        {"id": "oldoldoldo1", "kind": "推し", "gemini": "使える", "run": "a"},
+        {"id": "oldoldoldo2", "kind": "伸びの順", "gemini": None, "run": "a"}]), encoding="utf-8")
+    ref.record_verdict(tmp_path, "oldoldoldo1", "良い", "")
+    t = ref.tally(tmp_path)
+    assert t["kinds"][ref.OLD_KIND] == {"良い": 1, "ダメ": 0, "未判定": 1} and t["kinds"]["推し"]["良い"] == 0
+    assert "推しの当たり: まだ判定が無い" in ref.stats_text(t)
+    assert "oldoldoldo2" in ref.seen_ids(tmp_path)  # 前に見せた本は、これからも出さない
 
 
 def test_cli_verdict_and_stats_use_workspace(tmp_path, monkeypatch, capsys):
@@ -392,19 +417,6 @@ def test_yt_cache_and_errors(tmp_path):
     yt.video("bad")
     assert len(calls) == 3  # 失敗はキャッシュしない
     assert ref.YT(tmp_path, fresh=True, sleep=0, runner=runner).search("マイクラ", 5) and len(calls) == 4
-
-
-def test_doctor_has_agy_row(monkeypatch):
-    monkeypatch.setattr(ref.agy_mod, "find_agy", lambda: None)
-    [row] = doctor.check_agy()
-    assert row["status"] == "warn" and "伸びの順" in row["fix"]
-    monkeypatch.setattr(ref.agy_mod, "find_agy", lambda: "C:/agy/agy.exe")
-    monkeypatch.setattr(ref.agy_mod, "agy_availability", lambda model=None: ("C:/agy/agy.exe", "使える"))
-    [row] = doctor.check_agy()
-    assert row["status"] == "ok"
-    monkeypatch.setattr(ref.agy_mod, "agy_availability", lambda model=None: (None, "agy models に x が無い"))
-    [row] = doctor.check_agy()
-    assert row["status"] == "warn" and "使えない: agy models に x が無い" in row["detail"]
 
 
 def test_yt_stops_after_bot_check(tmp_path):
@@ -444,24 +456,35 @@ class BlockingYT(FakeYT):
 
 def test_find_stops_and_explains_when_youtube_asks_for_bot_check(tmp_path):
     yt = BlockingYT(n=6, titles=GOOD)
-    agy = FakeAgy()
-    rc, out = ref.find(O, _deps(yt, runner=agy), tmp_path)
+    rc, out = ref.find(O, _deps(yt), tmp_path)
     assert out["notes"][0] == ref.BLOCKED and yt.after_block == 0 and yt.downloads == []
-    assert rc == 3 and agy.calls == []
+    assert rc == 3 and out["pending"] == []
 
 
 def test_judged_videos_do_not_use_up_the_detail_budget(tmp_path):
     yt = FakeYT(n=10, titles=GOOD)
-    o = ref.Opts(**{**O.__dict__, "want": 3, "detail": 6})
-    ref.find(o, _deps(yt), tmp_path)
+    o = _opts(want=3, detail=6)
+    _round(yt, tmp_path, o)
     rc, out = ref.find(o, _deps(yt), tmp_path)
     assert {d["id"] for d in out["dropped"] if d["why"] == "判定済み"} == {_vid(0), _vid(2), _vid(5)}
-    assert [p["id"] for p in out["picks"]][:2] == [_vid(6), _vid(7)]  # 枠の 6 本は新しい本に回る
+    assert [r["id"] for r in out["pending"]][:2] == [_vid(6), _vid(7)]  # 枠の 6 本は新しい本に回る
 
 
-def test_growth_order_hides_old_gemini_judgements(tmp_path):
-    ref.find(O, _deps(FakeYT(n=6)), tmp_path)  # 判定の記録が残る
-    rc, out = ref.find(O, _deps(FakeYT(n=6), agy=False), tmp_path)
-    judged = ref.load_judged(tmp_path, ref.load_prompt()[1])
-    assert judged and all(p["_kind"] == "伸びの順" for p in out["picks"])
-    assert "Gemini（" not in ref.render(out, judged, tmp_path).split("漏斗")[1]
+def test_cli_find_and_pick(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(config.env_name("workspace_dir"), str(tmp_path))
+    monkeypatch.setattr(ref, "make_deps", lambda o, base: _deps(FakeYT(n=5, titles=GOOD)))
+    assert ref.main(["find"]) == 0
+    text = capsys.readouterr().out
+    run = re.search(r"回の名前: (\S+?)）", text).group(1)
+    assert ref.main(["pick", run]) == 1 and "判定がありません" in capsys.readouterr().out
+    _write({"run_dir": str(tmp_path / "references" / "runs" / run),
+            "pending": [{"id": _vid(i), "title": GOOD.get(i, "")} for i in range(5)]})
+    assert ref.main(["pick", run]) == 0
+    assert "推し（Claude がコマ画像を見て「使える」）" in capsys.readouterr().out
+
+
+def test_make_deps_needs_ffmpeg(tmp_path, monkeypatch):
+    monkeypatch.setattr(ref.titles, "ytdlp_command", lambda: ["yt-dlp"])
+    monkeypatch.setattr(ref.shutil, "which", lambda name: None)
+    with pytest.raises(ref.RyousanError, match="ffmpeg が無い"):
+        ref.make_deps(O, tmp_path)
