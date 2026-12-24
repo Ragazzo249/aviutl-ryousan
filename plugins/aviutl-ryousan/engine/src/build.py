@@ -156,8 +156,9 @@ def _number(v: str | None) -> float | None:
         return None
 
 
-def fit_caption(cap, text: str, scene_width: float) -> str | None:
-    """字幕が幅に収まるよう サイズ を縮める。縮めたら注意の文を返す。"""
+def fit_caption(cap, text: str, scene_width: float, parent_text: str = "") -> str | None:
+    """字幕が幅に収まるよう サイズ を縮める。縮めたら注意の文を返す。
+    幅は見積もりなので、手で仕上げた親の字幕（parent_text）と同じ幅までは収まるとみなす。"""
     eff = cap.effects[0]
     size = eff.get("サイズ")
     try:
@@ -171,7 +172,8 @@ def fit_caption(cap, text: str, scene_width: float) -> str | None:
     em = text_em(text)
     if em <= 0:
         return None
-    fit = scene_width * MAX_TEXT_RATIO / (em * scale)
+    room = max(scene_width * MAX_TEXT_RATIO, text_em(parent_text) * size_v * scale)
+    fit = room / (em * scale)
     if fit >= size_v:
         return None
     eff.set("サイズ", f"{fit:.2f}")
@@ -275,8 +277,9 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         if caps is not None:
             for c, text in zip(ln.captions, caps):
                 encoded = aup2.encode_text(text)
+                before = c.effects[0].get("テキスト") or ""
                 c.effects[0].set("テキスト", encoded)
-                note = fit_caption(c, encoded, scene_width)
+                note = fit_caption(c, encoded, scene_width, before)
                 if note:
                     fit_notes.append(f"{ln.index + 1} 行目の{note}")
         rows.append({"line": ln.index + 1, "character": ln.character, "text": e["text"], "seconds": round(sec, 3),

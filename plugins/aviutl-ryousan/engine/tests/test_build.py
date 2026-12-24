@@ -186,6 +186,15 @@ class BuildTest(EnvCase):
         self.assertEqual(o[4].effects[0].get("サイズ"), "80.00")  # 短い字幕は変えない
         self.assertTrue(any("サイズを 80 から 40.5 に縮めた" in n for n in r.notes))
 
+    def test_caption_as_wide_as_the_parent_is_kept(self):
+        # 見積もりでは 9 割（972）を超えるが、手で仕上げた親の幅（12 文字 × 80 × 1.2 = 1152）までは収まるとみなす
+        wide = aup2.loads(parent_text().replace("テキスト=いち", "テキスト=" + "あ" * 12))
+        cap = {o.id: o for o in wide.objects(1)}[2]
+        self.assertIsNone(build.fit_caption(cap, "あ" * 12, 1080, "あ" * 12))
+        self.assertIsNone(build.fit_caption(cap, "い" * 11, 1080, "あ" * 12))
+        self.assertEqual(cap.effects[0].get("サイズ"), "80.00")
+        self.assertIn("80 から 40.0 に縮めた", build.fit_caption(cap, "あ" * 24, 1080, "あ" * 12))
+
     def test_text_em(self):
         self.assertEqual(build.text_em("あいう\\nab"), 3)
         self.assertAlmostEqual(build.text_em("<#ff0000>ab<#>"), 1.2)
