@@ -36,7 +36,7 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 - **AviUtl2 MCP**（gomi1124/Aviutl2MCP。1.0.0 で確認）。mp4 の書き出しに使う（決定 P8）。このプラグインには入っていないので、各自で入れる
 - **ffmpeg・ffprobe**（`winget install Gyan.FFmpeg`）
 - 声のソフト（どれか 1 つ。VOICEVOX など）
-- **Python 3.12**（3.10 以上）。setup が `${CLAUDE_PLUGIN_DATA}/venv` に venv を作り、yt-dlp を入れる（決定 P20）
+- **Python 3.12**（3.11 以上）。setup が `${CLAUDE_PLUGIN_DATA}/venv` に venv を作り、yt-dlp を入れる（決定 P20）
 - 素材は入っていない。親 `.aup2`・効果音・BGM・画像は素材パックで別に配る。
 
 ## 入れ方

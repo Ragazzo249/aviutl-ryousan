@@ -67,6 +67,8 @@ CACHE_HOURS = {"s": 12, "h": 12, "c": 72, "v": 72}
 BOT_HINTS = ("bot ではない", "not a bot", "Sign in to confirm")
 BLOCKED = ("YouTube に bot の確認を求められたので、ここで取得を止めました（短い間に動画のページを多く開くと出る。"
            "数十分〜数時間で解ける）。時間をおいてからもう一度流してください")
+NO_BASE = ("どのチャンネルでも、最近の Shorts の再生数が取れませんでした（普段より伸びたかを比べられない）。YouTube の画面が"
+           "変わって yt-dlp が読めなくなった可能性があります。「setup して」で yt-dlp を最新に上げ、直らなければプラグインの更新を待ってください")
 
 EDIT_KEYS = ["cut", "caption", "visual", "motion", "structure", "overall"]
 TOPIC = {"はい", "いいえ", "不明"}
@@ -227,6 +229,12 @@ def _ytdlp_run(args: list[str], timeout: int) -> tuple[int, bytes, str]:
     return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 
+def no_views(res: dict) -> bool:
+    """一覧があるのに、再生数が 1 本も付いていない（YouTube が数字の置き場所を変えると起きる。決定 P32）。"""
+    es = [e for e in res.get("entries") or [] if e]
+    return bool(es) and all(e.get("view_count") is None for e in es)
+
+
 class YT:
     """yt-dlp の JSON を作業フォルダにキャッシュして返す。失敗は {"_error": 理由} で返し、キャッシュしない。
 
@@ -255,7 +263,9 @@ class YT:
         f = self.cache / f"{kind}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.json"
         if not self.fresh and f.is_file() and time.time() - f.stat().st_mtime < CACHE_HOURS[kind] * 3600:
             try:
-                return json.loads(f.read_text(encoding="utf-8"))
+                res = json.loads(f.read_text(encoding="utf-8"))
+                if not no_views(res):
+                    return res
             except ValueError:
                 pass
         rc, out, err = self._call(["--encoding", "utf-8", "--no-warnings"] + args, 180)
@@ -268,6 +278,8 @@ class YT:
             res = json.loads(out.decode("utf-8", "replace"))
         except ValueError:
             return {"_error": "yt-dlp の出力が読めない（yt-dlp が古い可能性。「setup して」で最新に上がる）"}
+        if no_views(res):
+            return res  # 再生数の欠けた一覧は、直ったあとも使い回さないようキャッシュしない
         self.cache.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
         return res
@@ -561,7 +573,9 @@ def collect(o: Opts, yt: YT, terms: dict, seen: set[str], today: dt.date,
         for x in es:
             x["channel_id"], x["channel"], x["_src"] = cid, name, "チャンネルの一覧"
             expanded.setdefault(x["id"], x)
-    log(f"チャンネル {len(chans)} 個の Shorts 一覧を取得（基準の取れたもの {sum(1 for s in stats.values() if s['median'])}）")
+    n_base = sum(1 for s in stats.values() if s["median"])
+    log(f"チャンネル {len(chans)} 個の Shorts 一覧を取得（基準の取れたもの {n_base}）")
+    funnel["再生の基準が取れたチャンネル"] = f"{n_base}/{len(chans)}"
     for vid, e in seeds.items():
         expanded.setdefault(vid, e)
         if e.get("_src", "").startswith(("検索", "ハッシュタグ")):
@@ -668,6 +682,9 @@ def find(o: Opts, deps: Deps, base: Path) -> tuple[int, dict]:
     if not funnel.get("種の母数"):
         notes.append(BLOCKED if blocked() else "検索結果が 0 件でした（ネット・yt-dlp・検索語を確かめてください）")
         return 3, out
+    base_of = funnel.get("再生の基準が取れたチャンネル", "0/0")
+    if base_of.startswith("0/") and base_of != "0/0" and not blocked():
+        notes.append(NO_BASE)
 
     # 前の回で「使える」になったが、1 チャンネル 1 本・最大本数で見せきれなかった本
     left = sorted((v for vid, v in judged.items() if v["judge"]["usable"] and vid not in seen and vid not in exclude),
