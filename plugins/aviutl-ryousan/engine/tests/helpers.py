@@ -40,6 +40,7 @@ class EnvCase(unittest.TestCase):
     def add_pack(self, name: str, meta: dict) -> Path:
         d = self.packs / name
         d.mkdir()
+        meta = {"name": name, **meta}
         (d / config.PACK_FILE).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         return d
 

@@ -37,7 +37,22 @@ class ConfigTest(EnvCase):
         self.add_pack("b", {"name": "B"})
         self.add_pack("a", {"name": "A"})
         (self.packs / "c").mkdir()
-        self.assertEqual([m["name"] for _, m in config.packs()], ["A", "B"])
+        self.assertEqual([p.name for p in config.packs()], ["A", "B"])
+        self.assertEqual(config.pack_named("A").dir, (self.packs / "a").resolve())
+
+    def test_pack_needs_name_and_unique(self):
+        (self.packs / "x").mkdir()
+        (self.packs / "x" / config.PACK_FILE).write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(config.ConfigError, "name"):
+            config.packs()
+
+    def test_channel_pack_follows_formats_of(self):
+        self.add_pack("fmt", {})
+        self.add_pack("mine", {"formats_of": ["fmt"]})
+        ps = config.packs()
+        fmt = next(p for p in ps if p.name == "fmt")
+        self.assertEqual(config.channel_pack(fmt, ps).name, "mine")
+        self.assertEqual([p.name for p in config.channel_packs(ps)], ["mine"])
 
     def test_local_voices_optional(self):
         self.assertEqual(config.local_voices(), {})

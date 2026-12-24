@@ -20,7 +20,7 @@ YMM4 版（yomogishort-plugin の `ymm4-ryousan`）の書き方を引き継ぐ�
 ## 入れてはいけないもの（public なので特に）
 
 - 非公開のアドレス・ポート、YouTube Studio の数値、個人のハンドル名・メールアドレス、内部の調査 docs。
-- 非公開のリポジトリ（YMM4 版とその元）のコード。写すときは公開してよいか確かめてから。
+- YMM4 版のコードは、利用者の了承のもとで写す（決定 P18）。写す前に、非公開の情報が無いことを確かめる。
 - 親の `.aup2`、音声・画像・動画の素材（素材パックで別に配る）。
 - ドライブや `%USERPROFILE%` の下を直書きしたパスの値（設定か素材パックのパスの変数で書く）。
 - コミットの作者は GitHub の noreply のアドレスにする（このリポジトリの `git config user.email`）。
@@ -29,4 +29,5 @@ YMM4 版（yomogishort-plugin の `ymm4-ryousan`）の書き方を引き継ぐ�
 
 - `plugins/aviutl-ryousan/engine` が `python -m src.<名前>` の起点。テストは `engine/tests`。
 - プラグインのキャッシュ（`${CLAUDE_PLUGIN_ROOT}`）は版ごとに消えるので、そこに書き出さない。状態は `${CLAUDE_PLUGIN_DATA}` か `workspace_dir` に置く。
-- テストは素材の要らないものだけを入れる。
+- テストは素材の要らないものだけを入れる。pytest で流す（決定 P20）。
+- YMM4 版から写したコードのコメントの決定の番号は「YMM4 版 P…」と書く。

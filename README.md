@@ -4,7 +4,7 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 
 ## 今の状態
 
-**台本から声を作って親の `.aup2` を組み直し、mp4 に書き出すところまで。親の登録と量産のスキルはまだ。**
+**台本から声を作って親の `.aup2` を組み直し、mp4 に書き出し、タイトル案を出して YouTube に予約投稿するところまで。親の登録と量産のスキルはまだ。**
 
 | 段 | 中身 | 状態 |
 |---|---|---|
@@ -14,7 +14,10 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 | C3 | 組み立て: `.aup2` の読み書き、台詞の差し替えと時刻の追従 | 済 |
 | C4 | 親の登録: AviUtl2 で手で作った親をフォーマットとして登録する | 未 |
 | C5 | 書き出し: mp4 への書き出しと検査 | 済 |
-| C6 | スキル: ryousan・setup・export・title・upload | 未 |
+| C6a | タイトル案と投稿（YMM4 版から写した。決定 P18〜P20） | 済 |
+| C6b | 再生数の分析と、タイトル・小ネタの決まりの自動の調整 | 未 |
+| C6c | チャンネルの聞き取り・小ネタ・Minecraft の効果音 | 未 |
+| C6d | 参考ショート探しと BGM | 未 |
 
 ## YMM4 版との違い
 
@@ -29,7 +32,7 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 - **AviUtl2 MCP**（gomi1124/Aviutl2MCP。1.0.0 で確認）。mp4 の書き出しに使う（決定 P8）。このプラグインには入っていないので、各自で入れる
 - **ffmpeg・ffprobe**（`winget install Gyan.FFmpeg`）
 - 声のソフト（どれか 1 つ。VOICEVOX など）
-- **Python 3.12**（3.10 以上。部品は要らない。決定 P9）
+- **Python 3.12**（3.10 以上）。setup が `${CLAUDE_PLUGIN_DATA}/venv` に venv を作り、yt-dlp を入れる（決定 P20）
 - 素材は入っていない。親 `.aup2`・効果音・BGM・画像は素材パックで別に配る。
 
 ## 入れ方
@@ -46,6 +49,8 @@ Claude Code に話しかけて使う。
 
 - 「setup して」: 設定・キャラの声と声のソフト・AviUtl2・AviUtl2 MCP・ffmpeg を点検して、表で見せる。
 - 「mp4 に書き出して」: 組み直した `.aup2` を mp4 にして検査する（export スキル）。
+- 「タイトル案」: 投稿先のチャンネルで伸びたショートのタイトルを取り、5 案と推奨を出す（title スキル）。
+- 「投稿して」: 投稿の設定に従って YouTube に予約投稿する。説明欄には素材とキャラの声のクレジットが入る（upload スキル）。投稿先は素材パックの `pack.json` の `channel.youtube_channel_id`。
 
 ### 親の作り方（決定 P13）
 
@@ -121,6 +126,10 @@ AviUtl ExEdit2 で親を仕上げたら、レイヤーに名前を付けて保�
 
 - 確かめ方: `python -m src.voices list`（キャラと声のソフトの一覧）、`python -m src.voices say <キャラ> <文>`（試しに作る）、`python -m src.voices speakers`（VOICEVOX の ID の一覧）、`python -m src.voices presets`（AquesTalkPlayer のプリセットの一覧）。
 - **ゆっくり（AquesTalk）**: 個人の非営利は無償。収益化・団体での利用には、アクエストの「使用ライセンス（商用コンテンツ向け）」が要る。
+
+## 開発
+
+テストは pytest で流す（`plugins/aviutl-ryousan/engine` で `python -m pytest tests`。pytest は `requirements-dev.txt`）。YMM4 版から写したモジュールのコメントの「YMM4 版 P…」は、YMM4 版のリポジトリの決定の番号。
 
 ## ライセンス
 

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import shutil
 import sys
@@ -12,7 +13,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import aviutl, config
+from . import aviutl, config, titles, upload, youtube
 from .voice import voices
 from .voice.engines import aquestalk_presets, ping
 from .errors import RyousanError
@@ -87,7 +88,7 @@ def check_packs(pk: Path | None) -> list[Row]:
     if not found:
         return [Row("素材パック", WARN, f"pack.json を持つフォルダが無い: {pk}",
                     "パックを受け取って、このフォルダの直下に置く")]
-    names = ", ".join(meta.get("name") or d.name for d, meta in found)
+    names = ", ".join(pk.name for pk in found)
     return [Row("素材パック", OK, f"{len(found)} 個（{names}）")]
 
 
@@ -166,6 +167,131 @@ def check_voices(ws: Path | None, pk: Path | None) -> list[Row]:
     return rows
 
 
+STATUS = {"ok": OK, "warn": WARN, "ng": NG, "skip": "対象外"}
+
+
+def item(id_: str, name: str, status: str, detail: str, fix: str = "") -> dict:
+    """YMM4 版の点検の行の形（投稿の行は YMM4 版から写した）。表に出すときに Row にする。"""
+    return {"id": id_, "name": name, "status": status, "detail": detail, "fix": fix}
+
+
+def check_targets(chs: list[dict]) -> list[dict]:
+    """投稿先（投稿の設定の channel か、パックごとの pack.json の channel）と、その認証の有無（YMM4 版 P50・P51・P191）。"""
+    try:
+        s, _ = upload.load_settings()
+    except RyousanError:
+        return []  # 作業フォルダ・投稿の設定の行で NG にしてある
+    if s["channel"]:
+        key = s["channel"]
+        hit = youtube.find_token(key, chs)
+        return [item("upload.channel", "投稿先のチャンネル（投稿の設定）", "ok" if hit else "warn",
+                     f"{key} → 認証あり{youtube.label(hit)}" if hit else f"{key} の認証が無い（投稿の前に止まる）",
+                     "" if hit else f"setup の投稿の設定で、{key} のチャンネルのアカウントを選んで認証してください")]
+    try:
+        targets = upload.pack_targets()
+    except config.ConfigError:
+        return []  # 素材パックの行で NG にしてある
+    out = []
+    some = any(k for _, k in targets)
+    for name, key in targets:
+        row = f"upload.channel.{name}"
+        title = f"投稿先のチャンネル（{name}）"
+        if key is None:
+            out.append(item(row, title, "skip" if some else "warn",
+                            "pack.json に channel.youtube_channel_id が無い（このパックの素材だけの動画は、投稿の前に止まる）",
+                            "" if some else "投稿先を pack.json の channel.youtube_channel_id に書いてください（pack スキルでパックを返す）"))
+            continue
+        hit = youtube.find_token(key, chs)
+        out.append(item(row, title, "ok" if hit else "warn",
+                        f"{key} → 認証あり{youtube.label(hit)}" if hit else f"{key} の認証が無い（このパックの動画は投稿の前に止まる）",
+                        "" if hit else f"setup の投稿の設定で、{key} のチャンネルのアカウントを選んで認証してください"))
+    return out
+
+
+def check_upload() -> list[dict]:
+    """投稿の設定と認証。認証が生きているかはネットに出ないと分からないので、setup の手順で src.upload check を流す。"""
+    try:
+        s, have = upload.load_settings()
+    except config.ConfigError:
+        return []  # 作業フォルダの行で NG にしてある
+    except RyousanError as e:
+        return [item("upload.settings", "投稿の設定", "ng", str(e), "setup の投稿の設定で入れ直してください")]
+    out = [item("upload.settings", "投稿の設定", "ok", upload.describe(s) + ("" if have else "（既定のまま。setup で変えられる）"))]
+    if s["destination"] == "none":
+        return out
+    try:
+        st = youtube.auth_state()
+    except config.ConfigError as e:
+        out.append(item("upload.auth", "YouTube の認証", "skip", str(e), "setup の手順どおりに流すと確かめられます"))
+        st = None
+    if st is not None:
+        chs = st.get("channels") or []
+        if st.get("error"):
+            out.append(item("upload.auth", "YouTube の認証", "ng", st["error"], "setup の投稿の設定で認証し直してください"))
+        elif not st["client"]:
+            out.append(item("upload.auth", "YouTube の認証", "warn", "OAuth クライアントがまだ無い（未認証）",
+                            "投稿するまでに、setup の投稿の設定で Google Cloud の OAuth クライアントを作って認証してください。"
+                            "量産はこのままできます"))
+        elif not chs:
+            out.append(item("upload.auth", "YouTube の認証", "warn",
+                            "OAuth クライアントはあるが、未認証" + (f"。{st['legacy']}" if st.get("legacy") else ""),
+                            "setup の投稿の設定で認証してください（ブラウザで許可する）"))
+        else:
+            names = "、".join(youtube.label(c) + (f"（{c['authorized_at']} に認証）" if c.get("authorized_at") else "")
+                             for c in chs)
+            out.append(item("upload.auth", "YouTube の認証", "warn" if st.get("legacy") else "ok",
+                            f"認証済みのチャンネル {len(chs)} 個: {names}" + (f"。{st['legacy']}" if st.get("legacy") else ""),
+                            "切れていないかは setup の投稿の設定で確かめる（OAuth 同意画面が「テスト」のままだと 7 日で切れる）"))
+            old = [youtube.label(c) for c in chs if not youtube.has_scope(c, youtube.MANAGE_SCOPE)]
+            if old:
+                out.append(item("upload.reschedule", "予約の変更の許可", "warn",
+                                f"予約を変える許可（{youtube.MANAGE_SCOPE.rsplit('/', 1)[-1]}）の無い認証: {'、'.join(old)}。投稿はできる",
+                                "予約の時刻を API で変える（upload の reschedule）には、そのチャンネルを setup の投稿の設定で認証し直してください"))
+        out += check_targets(chs)
+    if s["mp4_after_upload"] == "delete":
+        from . import mp4_cleanup
+        n, size = mp4_cleanup.waiting()
+        out.append(item("upload.mp4", "上げ終わった mp4 の片づけ", "ok",
+                        "消す。" + (f"投稿済みで残っているプラグインの mp4 {n} 本・{size / 1e6:.0f} MB（次の投稿の終わりに、もう一度確かめて消す）"
+                                  if n else "投稿済みで残っているプラグインの mp4 は無い")))
+    log = upload.read_log()
+    lock = upload.last_lock(log)
+    name = "API プロジェクトの監査（非公開ロック）"
+    if lock:
+        out.append(item("upload.audit", name, "warn",
+                        f"{lock.get('at', '?')} の投稿で、頼んだ公開範囲が非公開に変えられた（{lock.get('url')}）",
+                        f"未監査で非公開に固定されている可能性が高い。Google に監査を申請してください（{upload.AUDIT_FORM}）。"
+                        "通るまでは公開範囲を YouTube Studio で手で変える。通ったら audited=yes にする"))
+    elif s["audited"] == "yes":
+        out.append(item("upload.audit", name, "ok", "監査済み（投稿の設定 audited=yes）"))
+    else:
+        out.append(item("upload.audit", name, "warn",
+                        f"監査は{'まだ' if s['audited'] == 'no' else '分からない'}。未監査のプロジェクトからの投稿は、"
+                        "予約公開・即時公開にしても非公開に固定されることがある（2026-11 の公式ドキュメントは「制限しない」と書く）",
+                        "投稿のたびに YouTube の応答で確かめ、固定されたら知らせます。監査を通したら audited=yes にする"))
+    now = dt.datetime.now(dt.timezone.utc)
+    n = upload.used_today(log, now)
+    lim = s["daily_upload_limit"]
+    out.append(item("upload.quota", "1 日の投稿の上限", "ok" if n < lim else "warn",
+                    f"今日 {n} / {lim} 本（米国太平洋時間 {upload.quota_day(now)}。"
+                    f"戻るのは {upload.fmt_local(upload.quota_reset(now))}）",
+                    "" if n < lim else "上限に達しています。戻る時刻のあとに投稿してください"))
+    return out
+
+
+def check_ytdlp() -> dict:
+    name = "yt-dlp（任意。タイトル案で使う）"
+    try:
+        cmd = titles.ytdlp_command()
+    except RyousanError:
+        return item("yt-dlp", name, "warn", "見つからない",
+                    "無くても量産できます（タイトル案の参考が取れない）。" + titles.YTDLP_GUIDE.split("。", 1)[1])
+    ver = titles.ytdlp_version()
+    where = titles.ytdlp_where(cmd)
+    return item("yt-dlp", name, "ok" if ver else "warn", f"{ver}（{where}）" if ver else f"{where}（版が読めない）",
+                "" if ver else f"壊れているかもしれません。{titles.YTDLP_UPDATE}")
+
+
 def run() -> list[Row]:
     rows = [check_python()]
     dir_rows, ws, pk = check_dirs()
@@ -175,6 +301,10 @@ def run() -> list[Row]:
     rows += check_aviutl()
     rows += check_mcp()
     rows += check_tools()
+    y = check_ytdlp()
+    rows.append(Row(y["name"], STATUS[y["status"]], y["detail"], y["fix"]))
+    if ws is not None:
+        rows += [Row(i["name"], STATUS[i["status"]], i["detail"], i["fix"]) for i in check_upload()]
     return rows
 
 

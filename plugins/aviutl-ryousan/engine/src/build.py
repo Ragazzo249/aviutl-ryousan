@@ -186,7 +186,18 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     # 開いたときに、組み直したシーンが表に出るように（書き出しはこのシーンを描く）
     doc.section("project").set("display.scene", str(p.scene))
     aup2.save(doc, out)
+    _work_record(name, out, parent_path, script_path, script.get("format"))
     return Result(out, mp4, rows, notes, old_end + 1, max(o.end for o in objects) + 1, p.fps)
+
+
+def _work_record(name: str, out: Path, parent_path: Path, script_path: Path, fmt) -> None:
+    """作業の記録（_out/<名前>/<名前>.build.json）。書き出しの記録の made_by と、投稿のフォーマットの名前が引く（決定 P19）。"""
+    from .export_log import MAKERS
+    p = config.out_dir() / name / f"{name}.{MAKERS[0]}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"out": str(out.resolve()), "parent": str(parent_path), "script": str(script_path.resolve()),
+           "format": fmt if isinstance(fmt, str) and fmt.strip() else None}
+    p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def render(r: Result) -> str:
