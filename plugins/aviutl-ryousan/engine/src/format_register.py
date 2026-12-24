@@ -32,6 +32,8 @@ VOICE_SOURCE = "親の声（量産のたびに差し替わる）"
 MC_SOUNDS = Path("${MC_SOUNDS}")  # plan の写し先の印: パックに写さず ${MC_SOUNDS} で指す
 FREE_BGM = Path("${WORKSPACE}")  # 同じく、登録済みのフリー BGM は ${WORKSPACE} で指す
 
+LOCAL_BGM = Path("${BGM_DIRS}")  # 同じく、手持ちの曲は ${BGM_DIRS} で指す
+
 
 class RegisterError(RyousanError):
     pass
@@ -133,6 +135,10 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
                                         f"先に python -m src.bgm register で {pk.name} に登録してください（音源はパックに写しません）")
                 plan.append((e, src, FREE_BGM, None))
                 continue
+            if o.kind == audio.AUDIO_FILE and o.id not in voice_ids and config.local_root(src) is not None:
+                # 手持ちの曲は配ってよいか分からないので、パックに写さない（決定 P29）
+                plan.append((e, src, LOCAL_BGM, None))
+                continue
             key = credits.norm(src)
             if key in seen:
                 # 同じ素材は 1 回だけ写し、目録にも 1 行だけ足す
@@ -173,6 +179,11 @@ def promote(name: str, pack_name: str, answers: Path | None = None, replace: boo
         if to is FREE_BGM:
             rel = Path(src).resolve().relative_to(config.workspace_dir().resolve())
             e.set("ファイル", "${WORKSPACE}\\" + str(rel))
+            continue
+        if to is LOCAL_BGM:
+            rel = Path(src).resolve().relative_to(config.local_root(src).resolve())
+            e.set("ファイル", "${BGM_DIRS}\\" + str(rel))
+            notes.append(f"手持ちの曲 {Path(src).name} はパックに写していません。ほかの PC では、手持ちの BGM のフォルダに同じファイルが要ります")
             continue
         if to is None:
             # 親の声は量産のたびに差し替わるので、目録に無くてもよい

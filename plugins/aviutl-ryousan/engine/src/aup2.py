@@ -132,6 +132,14 @@ class Document:
                 out[int(s.require("layer", "レイヤー"))] = s.get("name") or ""
         return out
 
+    def duplicate(self, o: Object) -> Object:
+        """オブジェクトを効果の節ごと写し、元のすぐ後ろに足す（番号は空いている次の番号）。"""
+        new = str(max(x.id for x in self.objects()) + 1)
+        copies = [Section(new + s.name[len(o.section.name):], [list(it) for it in s.items]) for s in [o.section, *o.effects]]
+        at = max(i for i, s in enumerate(self.sections) if s is o.section or any(s is e for e in o.effects)) + 1
+        self.sections[at:at] = copies
+        return Object(copies[0], copies[1:])
+
     def remove(self, objects: list[Object]) -> None:
         """オブジェクトを効果の節ごと消す（番号は save が詰め直す）。"""
         ids = {str(o.id) for o in objects}

@@ -134,6 +134,11 @@ def credits(path: Path) -> dict:
     links: dict[str, list[str]] = {}
     for f in files_of(path):
         e = entry_for(f, entries)
+        if e is None and config.local_root(f) is not None:
+            c = bgm.local_credit(f)
+            if c and c not in lines:
+                lines.append(c)
+            continue
         if e is None:
             # 作業フォルダの声（src.build が作ったもの）は素材ではない
             if not is_under(f, str(config.workspace_dir())):

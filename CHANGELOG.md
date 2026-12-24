@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 0.12.0（2026-12-24）
+
+- BGM の音量を声に合わせる（台本の `bgm` の `"volume": "auto"`、決定 P29）。声の区間ごとに声より 10 dB（`bgm_gap_db`）以上小さくし、曲の途中で大きくなる所では BGM を分ける。`python -m src.bgm_level check` で声と BGM の差を表にする。
+- 手持ちの BGM のフォルダ（この PC の設定 `bgm_dirs`、`python -m src.config set`）の曲を、量産の BGM と参考動画の曲の照合に使える。音量は既定で声に合わせ、曲の頭の無音を飛ばす。親をパックに上げるときは写さず `${BGM_DIRS}` で指す。
+- 点検に「手持ちの BGM のフォルダ」の行。venv に numpy を足した（setup を流し直すと入る）。
+
 ## 0.11.0（2026-12-24）
 
 - 参考動画の BGM の特定と、フリー BGM の登録（bgm スキル、`python -m src.bgm`）を YMM4 版から写した（決定 P28）。音源は自動で落とさず、パックには目録の行だけを書く。YouTube から抜いた音は断る。
