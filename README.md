@@ -4,12 +4,12 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 
 ## 今の状態
 
-**骨組みだけ。まだ使えない。**
+**setup（点検）まで。まだ量産はできない。**
 
 | 段 | 中身 | 状態 |
 |---|---|---|
-| C0 | 調査: `.aup2` の書式、親のどのオブジェクトを台詞として扱うかの約束、mp4 の書き出し方法、AquesTalk の呼び方と規約（[docs/調査_C0.md](docs/調査_C0.md)） | 調べ終えた。書き出しの方法は未決 |
-| C1 | 骨組み: プラグインの設定、setup の点検 | 設定の雛形だけ |
+| C0 | 調査: `.aup2` の書式、親のどのオブジェクトを台詞として扱うかの約束、mp4 の書き出し方法、AquesTalk の呼び方と規約（[docs/調査_C0.md](docs/調査_C0.md)） | 済 |
+| C1 | 骨組み: プラグインの設定、setup の点検 | 済 |
 | C2 | 声: 声のソフトの抽象（VOICEVOX 互換・ゆっくり・ほか）、キャラごとの切り替え | 未 |
 | C3 | 組み立て: `.aup2` の読み書き、台詞の差し替えと時刻の追従 | 未 |
 | C4 | 親の登録: AviUtl2 で手で作った親をフォーマットとして登録する | 未 |
@@ -25,9 +25,11 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 ## 前提
 
 - **Windows**
-- **AviUtl ExEdit2**
+- **AviUtl ExEdit2**（2.1.18a で確認）
+- **AviUtl2 MCP**（gomi1124/Aviutl2MCP。1.0.0 で確認）。mp4 の書き出しに使う（決定 P8）。このプラグインには入っていないので、各自で入れる
+- **ffmpeg・ffprobe**（`winget install Gyan.FFmpeg`）
 - 声のソフト（どれか 1 つ。VOICEVOX など）
-- **Python 3.12**（予定）
+- **Python 3.12**（3.10 以上。部品は要らない。決定 P9）
 - 素材は入っていない。親 `.aup2`・効果音・BGM・画像は素材パックで別に配る。
 
 ## 入れ方
@@ -37,6 +39,12 @@ AviUtl ExEdit2（AviUtl2）で手で仕上げた親の `.aup2` から、台詞�
 ```
 /plugin install aviutl-ryousan --marketplace Ragazzo249/aviutl-ryousan
 ```
+
+## 使い方
+
+Claude Code に話しかけて使う。
+
+- 「setup して」: 設定・AviUtl2・AviUtl2 MCP・ffmpeg を点検して、表で見せる。
 
 ## ライセンス
 
