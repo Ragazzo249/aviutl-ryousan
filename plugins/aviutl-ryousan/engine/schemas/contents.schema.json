@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/contents.schema.json",
+  "title": "素材の中身の目録（素材パックの contents.json。1 素材 1 行。決定 P214〜P216）",
+  "description": "背景の録画・画像に何が映っているかと、使わない印。台本を書く Claude が読んで台詞に合う素材を選び、src.adlib は台本の差し込み口の素材がここにあるか・使わない印が無いかを確かめる。出典と権利は assets.json のまま（ここには書かない）。説明は録画のフレーム（python -m src.contents frames）を見て書き、python -m src.contents merge で足す",
+  "type": "object",
+  "required": ["version", "contents"],
+  "properties": {
+    "version": { "const": 1 },
+    "pack": { "description": "merge に渡す下書きだけ: 足す先のパックの名前（パックが 1 つなら書かなくてよい）", "type": "string", "minLength": 1 },
+    "contents": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "deny": {
+      "description": "パックに無い素材も含めて、ファイル名で使わないものを決める（同じ録画の切り出しを後から足しても止まる）",
+      "type": "array",
+      "items": { "$ref": "#/$defs/deny" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["path", "kind", "summary"],
+      "properties": {
+        "path": { "description": "素材のファイル。パスの変数（${PACK} など）か絶対パス。変数も絶対パスも無い値はパックのフォルダからの相対パス", "type": "string", "minLength": 1 },
+        "kind": { "enum": ["video", "image"] },
+        "summary": { "description": "何が映っているかを 1 行で（検索に使う短い言葉で）", "type": "string", "pattern": "\\S" },
+        "place": { "description": "場所（街・畑・洞窟・海・空・建物の中・メニューの画面など）", "type": "string" },
+        "time": { "description": "時間帯。none は時間帯の無い絵（アイコン・イラスト）、mixed は途中で変わる", "enum": ["day", "night", "dusk", "indoor", "none", "mixed"] },
+        "shows": { "description": "映っている物（建物・道具・生き物・人・画面の部品など）", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "motion": { "description": "動き（空撮でゆっくり前へ・歩き・止まった絵・作業の手元など）", "type": "string" },
+        "fits": { "description": "合う台詞の種類（「街のにぎわい」「釣り」「店で売る」など）", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "sec": { "description": "動画の長さ（秒。merge が測って入れる）", "type": ["number", "null"] },
+        "segments": {
+          "description": "途中で中身が変わる録画の区間ごとの説明（秒は素材のファイルの中の時刻）",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from_sec", "to_sec", "summary"],
+            "properties": {
+              "from_sec": { "type": "number", "minimum": 0 },
+              "to_sec": { "type": "number", "minimum": 0 },
+              "summary": { "type": "string", "pattern": "\\S" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "avoid": {
+          "description": "この素材を使わない（src.adlib が止める）",
+          "type": "object",
+          "required": ["reason", "note"],
+          "properties": { "reason": { "$ref": "#/$defs/reason" }, "note": { "type": "string", "pattern": "\\S" } },
+          "additionalProperties": false
+        },
+        "avoid_ranges": {
+          "description": "この区間を画面に出さない（秒は素材のファイルの中の時刻。src.adlib は出る範囲が重なると止める）",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from_sec", "to_sec", "reason", "note"],
+            "properties": {
+              "from_sec": { "type": "number", "minimum": 0 },
+              "to_sec": { "type": "number", "minimum": 0 },
+              "reason": { "$ref": "#/$defs/reason" },
+              "note": { "type": "string", "pattern": "\\S" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "caution": { "description": "使ってよいが気をつけること（了承済みの映り込みなど。一覧に出す）", "type": "string" },
+        "looked": { "description": "説明を書くときに見たフレームの時刻（秒）", "type": "array", "items": { "type": "number", "minimum": 0 } },
+        "checked": { "description": "説明を書いた日（YYYY-MM-DD）", "type": "string" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "deny": {
+      "type": "object",
+      "required": ["match", "reason", "note"],
+      "properties": {
+        "match": { "description": "ファイル名のパターン（* と ?。大文字と小文字は区別しない）", "type": "string", "minLength": 1 },
+        "reason": { "$ref": "#/$defs/reason" },
+        "note": { "type": "string", "pattern": "\\S" }
+      },
+      "additionalProperties": false
+    },
+    "reason": {
+      "description": "personal_info = プレイヤー名・ハンドル名など個人が分かる情報／private_info = 非公開のアドレス・ポートなど／third_party = 他の作品のキャラクターなど／ui_clutter = HUD・チャットで画面が埋まる／other",
+      "enum": ["personal_info", "private_info", "third_party", "ui_clutter", "other"]
+    }
+  }
+}

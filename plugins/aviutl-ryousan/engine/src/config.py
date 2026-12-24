@@ -107,6 +107,14 @@ class Pack:
     dir: Path
     data: dict
 
+    def _path(self, rel: str) -> Path:
+        q = Path(rel)
+        return q if q.is_absolute() else (self.dir / q).resolve()
+
+    @property
+    def format_paths(self) -> list[Path]:
+        return [self._path(f) for f in self.data.get("formats") or []]
+
 
 def _load_pack(p: Path) -> Pack:
     data = load_json(p, "素材パックの pack.json ")
@@ -160,6 +168,59 @@ def channel_packs(ps: list[Pack] | None = None) -> list[Pack]:
     """チャンネルの設定を持ちうるパック: ほかのパックの formats_of に名指しされたパックを除く。"""
     ps = packs() if ps is None else ps
     return [p for p in ps if not _claimers(p, ps)]
+
+
+def formats_of_problems(ps: list[Pack] | None = None) -> list[str]:
+    """formats_of の名指し先が無い・同じパックを 2 つのパックが名指ししている（点検用）。"""
+    ps = packs() if ps is None else ps
+    names = {p.name for p in ps}
+    out = []
+    for p in ps:
+        for n in p.data.get(FORMATS_OF) or []:
+            if n not in names:
+                out.append(f"素材パック {p.name} の {PACK_FILE} の {FORMATS_OF} にあるパック {n!r} が、素材パックのフォルダにありません")
+    for p in ps:
+        hit = _claimers(p, ps)
+        if len(hit) > 1:
+            out.append(f"素材パック {p.name} を {FORMATS_OF} に書いたパックが複数あります（{[x.name for x in hit]}）")
+    return out
+
+
+@dataclass(frozen=True)
+class Policy:
+    path: Path
+    about: str
+    formats: tuple[str, ...]
+
+    def applies(self, fmt_name: str | None) -> bool:
+        return not self.formats or fmt_name in self.formats
+
+
+def policy_paths(pack: Pack) -> set[Path]:
+    """壊れた行があっても読める分だけ返す（分析の書き先から外すのに使う。外し漏れを作らない）。"""
+    raw = pack.data.get("policies")
+    return {pack._path(x["path"]) for x in raw if isinstance(x, dict) and isinstance(x.get("path"), str)
+            and x["path"].strip()} if isinstance(raw, list) else set()
+
+
+def policies(pack: Pack) -> list[Policy]:
+    """パックの方針の文書（pack.json の policies。YMM4 版 P153）。人が決めたことで、再生数の分析は書き換えない。"""
+    raw = pack.data.get("policies", [])
+    where = f"素材パック {pack.name} の {PACK_FILE} の policies"
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where} が配列ではありません")
+    out = []
+    for i, x in enumerate(raw):
+        if not isinstance(x, dict) or not isinstance(x.get("path"), str) or not x["path"].strip():
+            raise ConfigError(f"{where}[{i}] に path（パックからの相対パス）がありません")
+        fm = x.get("formats", [])
+        if not isinstance(fm, list) or not all(isinstance(f, str) and f for f in fm):
+            raise ConfigError(f"{where}[{i}] の formats がフォーマット名の配列ではありません")
+        p = pack._path(x["path"])
+        if not p.is_file():
+            raise ConfigError(f"{where}[{i}] のファイルがありません: {p}")
+        out.append(Policy(p, str(x.get("about") or "").strip(), tuple(fm)))
+    return out
 
 
 def out_dir() -> Path:

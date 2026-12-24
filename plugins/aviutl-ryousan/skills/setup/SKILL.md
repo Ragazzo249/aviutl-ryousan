@@ -1,11 +1,11 @@
 ---
 name: setup
-description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。Python の確認、venv の作成（yt-dlp は毎回最新に上げる）、設定（作業フォルダ・素材パックのフォルダ・AquesTalkPlayer の場所）、素材パック、キャラの声と声のソフト（VOICEVOX・AivisSpeech・AquesTalkPlayer など）、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe・yt-dlp を確かめ、YouTube への投稿の設定（投稿先・公開範囲・タイトルなどの決め方・予約の時刻）と認証を行い、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」「投稿の設定を変えて」「YouTube の認証」で使う。
+description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期設定と点検。再生数を毎日記録するタスク（タスクスケジューラ）の登録と点検、Python の確認、venv の作成（yt-dlp は毎回最新に上げる）、設定（作業フォルダ・素材パックのフォルダ・AquesTalkPlayer の場所）、素材パック、キャラの声と声のソフト（VOICEVOX・AivisSpeech・AquesTalkPlayer など）、AviUtl ExEdit2 の本体、AviUtl2 MCP（サーバーとブリッジ）、ffmpeg・ffprobe・yt-dlp を確かめ、YouTube への投稿の設定（投稿先・公開範囲・タイトルなどの決め方・予約の時刻）と認証を行い、結果を表で見せる。「setup して」「初期設定」「点検して」「量産が動かない」「投稿の設定を変えて」「YouTube の認証」「再生数の記録」で使う。
 ---
 
 # setup（初期設定と点検）
 
-初めて使うとき・何かが動かないときに流す。何度流してもよい。Claude は 1〜5 を順に行い、6 の形で報告する。「投稿の設定を変えて」「YouTube の認証」と言われたときは 5 だけを行い、4 の点検を流して 6 で報告する。
+初めて使うとき・何かが動かないときに流す。何度流してもよい。Claude は 1〜6 を順に行い、7 の形で報告する。「投稿の設定を変えて」「YouTube の認証」と言われたときは 5 だけを行い、4 の点検を流して 7 で報告する。
 
 ## 決まり（Claude 向け）
 
@@ -141,7 +141,7 @@ mp4 の書き出しと試写は AviUtl2 MCP（gomi1124/Aviutl2MCP）を使う。
 - 中身に「どのチャンネルのものかが記録されていません」とあれば、前の版で保存した認証が残っている。`check` を流すと問い合わせて分ける（認証し直さなくてよい）。
 - **「OAuth クライアントがまだ無い」**: 利用者に Google Cloud で OAuth クライアントを作ってもらう（自分の Google アカウントで、無料）。次の手順を見せる:
   1. https://console.cloud.google.com/ でプロジェクトを作る（名前は何でもよい）。
-  2. 「API とサービス」→「ライブラリ」で **YouTube Data API v3** を有効にする。続けて **YouTube Analytics API** も有効にしておくとよい（再生数の分析で使う。AviUtl2 版の再生数の分析はまだ無い。無くても投稿はできる）。
+  2. 「API とサービス」→「ライブラリ」で **YouTube Data API v3** を有効にする。続けて **YouTube Analytics API** も有効にする（再生数の分析で、過去の動画の日ごとの再生数と維持率を読む。無くても投稿と分析はできる。YMM4 版 P92）。
   3. 「OAuth 同意画面」（Google Auth Platform）: 対象は「外部」、アプリ名と連絡先のメールを入れる（ロゴは入れない。入れると Google の審査が要る）。**公開ステータスは「テスト」のままにする**（「アプリを公開」は押さない）。「対象」の**テストユーザーに、投稿先のチャンネルを管理している Google アカウントを足す**（ブランドアカウントのチャンネルなら、そのチャンネルを管理している個人の Google アカウント）。足していないと、許可の画面で「<アプリ名> は Google の審査プロセスを完了していません。このアプリは現在テスト中で、デベロッパーに承認されたテスターのみがアクセスできます」と出て止まる。そう出たら、選んだアカウントをテストユーザーに足してから認証し直す。
      - 「テスト」のままだと、認証は **7 日で切れる**（そのたびに下の「認証する」で認証し直す。下の「7 日で切れたとき」）。
      - 「本番環境」にしたいと言われたら: 「アプリを公開」を押すと「ブランディング ページで構成を完了する必要があります」と出て、youtube.upload は機密性の高いスコープなので、ブランディングに**ホームページとプライバシーポリシーの公開 URL が要る**。Google の審査に回ることもある。URL を用意できる人だけにし、既定はテストのままにする。
@@ -154,7 +154,8 @@ mp4 の書き出しと試写は AviUtl2 MCP（gomi1124/Aviutl2MCP）を使う。
   ```
 
   2 回目からは `--client` は要らない（保存してある）。認証するチャンネルが決まっているときは、流す前に「<チャンネル> のアカウント（ブランドアカウントならそのチャンネル）を選んでください」と伝える。`rc=0` で「認証しました: チャンネル「…」」と、認証済みのチャンネルの一覧・パックごとの投稿先の認証の有無が出る。「まだ認証の無い投稿先」が出たら、そのチャンネルのアカウントを選んでもらってもう一度流す（違うチャンネルを認証しても前の認証は消えない。同じチャンネルなら置き換わる）。`rc=2` は出力の案内（許可されなかった項目・時間切れ・デスクトップ アプリでない）をそのまま伝える。
-- **「予約の変更の許可」が注意のとき**: 中身の認証は、予約を変える許可（`youtube.force-ssl`）を足す前のもの。投稿はそのまま動くが、予約の時刻の変更（upload スキルの 5）ができない。上の「認証する」でそのチャンネルを認証し直す（許可の画面ですべての項目に印を付ける。チャンネルが複数なら 1 つずつ。同じチャンネルの認証が置き換わる）。`check` の出力の「予約を変える許可（youtube.force-ssl）の無い認証」も同じ。`auth` が「許可されなかった項目があります（youtube.force-ssl）」で `rc=2` なら、印を付け忘れているので、もう一度流してすべてに印を付けてもらう（YMM4 版 P261）。
+- **「YouTube Analytics API（任意）」が注意のとき**: 中身が「許可が無い」なら、上の「認証する」でそのチャンネルを認証し直す（許可の画面で YouTube Analytics の項目にも印を付ける。0.8.0 までの認証には無い）。中身が「有効になっていない」なら、Google Cloud の「API とサービス」→「ライブラリ」で YouTube Analytics API を有効にしてもらう（GCP の操作は利用者が行う。Claude は設定を変えない）。どちらも急がない: 無いあいだも、再生数の分析は yt-dlp（毎日の記録）と Data API だけで動く。`auth` の出力に「YouTube Analytics の許可（yt-analytics.readonly）がありません」と出たら、同じ案内をする。
+- **「予約の変更の許可」が注意のとき**: 中身の認証は、予約を変える許可（`youtube.force-ssl`）を足す前のもの。投稿と再生数の分析はそのまま動くが、予約の時刻の変更（upload スキルの 5）ができない。上の「認証する」でそのチャンネルを認証し直す（許可の画面ですべての項目に印を付ける。チャンネルが複数なら 1 つずつ。同じチャンネルの認証が置き換わる）。`check` の出力の「予約を変える許可（youtube.force-ssl）の無い認証」も同じ。`auth` が「許可されなかった項目があります（youtube.force-ssl）」で `rc=2` なら、印を付け忘れているので、もう一度流してすべてに印を付けてもらう（YMM4 版 P261）。
 - **7 日で切れたとき**（OAuth 同意画面が「テスト」のとき）: 4 の表の「YouTube の認証」はネットに出ないので OK のまま（認証した日時が出る。7 日たっていたら切れている）。`check` が「認証が使えません: チャンネル…: 認証が切れているか、取り消されています（invalid_grant）」と `rc=2`「認証し直す・認証するチャンネル: UC…」を出す（投稿でも同じ文で `rc=2`）。出力の後ろに「テストのままなら、7 日ごとに『setup して』で認証し直してください」と出るので、そのとおりそのチャンネルを下の「認証する」で認証し直す（`--client` は要らない。同じチャンネルの認証が置き換わり、そこから 7 日使える）。
 - 保存先は `${CLAUDE_PLUGIN_DATA}/youtube/`（認証は `tokens/<チャンネル ID>.json`。プラグインを更新しても消えない、この PC の利用者の場所）。作業フォルダにもリポジトリにも置かない。
 
@@ -168,7 +169,33 @@ Google の監査（YouTube API Services の監査）を通っていない API �
 
 5 で設定や認証を変えたら、4 をもう一度流して表を最新にする。
 
-## 6. 報告
+## 6. 再生数の記録を毎日動かす（タスクスケジューラ）
+
+title・ryousan は起動のたびに再生数を分析し、タイトルと小ネタの決まりを自動で直す（YMM4 版 P89〜P99。直すのはパックの決まりを直す担当の PC だけで、ほかの PC は記録と分析だけ。YMM4 版 P282〜P284）。判定に使うエンゲージ率（タイトル）と視聴維持率（小ネタ）は YouTube Analytics API から記録のたびに少しずつ取るので、**毎日 1 回の記録**が要る（YMM4 版 P182）。ここで Windows のタスクスケジューラに 1 つだけタスク（`aviutl-ryousan-analytics-snapshot`）を登録する。タスクは Claude を呼ばず（費用はかからない）、認証の要らない yt-dlp でショートの再生数を取り、YouTube の認証が生きていれば Data API・Analytics API で補い、続けて分析（レポートを書く。決まりは書き換えない）まで行う（YMM4 版 P174）。書くのは作業フォルダの `analytics/` と `${CLAUDE_PLUGIN_DATA}` の `analytics_task.py`・`analytics_task.json` だけ。
+
+まず状態を見る:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = "1"; & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" "${CLAUDE_PLUGIN_ROOT}/scripts/analytics_task.py" status --data "${CLAUDE_PLUGIN_DATA}"; "rc=$LASTEXITCODE"
+```
+
+- `rc=2`（まだ登録していない）か、出力の `config.workspace_dir`・`config.packs_dir` が 1 の設定と違う（設定を変えた）: 利用者に「再生数を毎日記録するタスクを、この PC のタスクスケジューラに 1 つ登録します（毎日 7:30。PC が止まっていたら次に起動したときに流します）」と伝えてから登録する。投稿先のチャンネルがどのパックにも無く、認証も無い（記録するチャンネルが無い）ときは登録しない。
+
+  ```powershell
+  $env:PYTHONDONTWRITEBYTECODE = "1"; & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" "${CLAUDE_PLUGIN_ROOT}/scripts/analytics_task.py" register --data "${CLAUDE_PLUGIN_DATA}" --workspace "${user_config.workspace_dir}" --packs "${user_config.packs_dir}"; "rc=$LASTEXITCODE"
+  ```
+
+  登録したら、最初の記録を 1 回流す（数秒〜1 分。同じタスクの中身を手で流す）:
+
+  ```powershell
+  $env:PYTHONDONTWRITEBYTECODE = "1"; & "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" "${CLAUDE_PLUGIN_DATA}/analytics_task.py" run --data "${CLAUDE_PLUGIN_DATA}"; "rc=$LASTEXITCODE"
+  ```
+
+- `rc=0`（登録済み）: `last_result` が 0 でない・`last_log` の `rc=` が 0 でない・4 の表の「再生数の記録（毎日）」が注意なら、作業フォルダの `analytics/snapshot.log` の最後の段を読んで原因を伝える（多いのは yt-dlp の一時的な制限とネット。どちらも次の日に戻ることが多い）。プラグインを更新しても登録し直さなくてよい（タスクは版に依らない写しを呼び、流すたびに入れ済みの版を引く）。
+- `rc=1`: `NG:` の行を 7 の報告に書く。量産には影響しないので止めない。
+- 利用者が「記録をやめて」と言ったら: `& "${CLAUDE_PLUGIN_DATA}/venv/Scripts/python.exe" "${CLAUDE_PLUGIN_ROOT}/scripts/analytics_task.py" unregister`。
+
+## 7. 報告
 
 1. 4 の表をそのまま見せる（4-1 の結果の行を足す）。
 2. NG と注意について、やること（直し方）を番号つきで短く書く。

@@ -1,0 +1,9 @@
+{
+  "note": "brand・domain・formats_of のどれも無いパックの既定（YMM4 版 P258 の互換の既定に当たる）。AviUtl2 版は public なので、YMM4 版の運営に固有の方針は入れず、空にする（決定 P24）。方針を効かせるなら、パックの pack.json に brand と format_guide を書く",
+  "brand": {
+    "version": 1,
+    "policy": [],
+    "facts": []
+  },
+  "format_guide": {}
+}
