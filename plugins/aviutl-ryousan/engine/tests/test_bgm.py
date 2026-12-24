@@ -493,6 +493,23 @@ def test_doraichi_takes_only_wav(env):
         reg(env, env.download("high velocity.mp3"), ref="testvideo08")
 
 
+def test_doraichi_similar_candidate_checks_the_folder(env):
+    from src import bgm_similar
+    rec = {"candidates": [{"no": 1, "title": "High Velocity", "artist": "どらいち", "distributor": "doraichi",
+                           "page_url": DORAICHI_DIR + "?usp=sharing"},
+                          {"no": 2, "title": "High Velocity", "artist": "どらいち", "distributor": "doraichi",
+                           "page_url": "https://drive.google.com/drive/folders/1someoneElsesFolder000000000000"}]}
+    p = bgm_similar.record_path("testvideo02")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    f = env.download("high velocity.wav")
+    with pytest.raises(RyousanError, match="候補 2 の配布ページ"):
+        reg(env, f, ref="testvideo02", candidate=2)
+    r = reg(env, f, ref="testvideo02", candidate=1)
+    assert r["page_url"] == DORAICHI_DIR and r["credit"] == "BGM: High Velocity / どらいち"
+    assert env.music()["tracks"][0]["found_in"] == [{"ref": "testvideo02", "how": "similar", "date": "2026-11-21"}]
+
+
 def test_other_member_registers_by_catalog_id(env):
     env.record("testvideo01", SHAROU)
     reg(env)

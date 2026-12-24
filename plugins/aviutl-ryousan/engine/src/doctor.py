@@ -445,7 +445,7 @@ def check_ytdlp() -> dict:
 
 
 def check_agy() -> list[dict]:
-    name = "Gemini（agy。任意。参考ショートの判定）"
+    name = "Gemini（agy。任意。参考ショートの判定・似た BGM の聴き比べ）"
     found = agy_mod.find_agy()
     if found:
         # 見つかっても、認証・契約・モデルの名前で使えないことがある（そのとき参考探しは判定を飛ばす）
@@ -453,10 +453,10 @@ def check_agy() -> list[dict]:
         if usable:
             return [item("agy", name, "ok", found)]
         return [item("agy", name, "warn", f"{found}（使えない: {why}）",
-                     "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で出す）。"
+                     "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で、似た BGM の候補は数値の近さだけで出す）。"
                      "agy を一度起動してログインし、使えるモデルを確かめてください")]
     return [item("agy", name, "warn", "見つからない",
-                 "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で出す）。"
+                 "無くても量産できます（参考ショートの候補は判定を飛ばして伸びの順で、似た BGM の候補は数値の近さだけで出す）。"
                  "入れたら PATH に置くか %LOCALAPPDATA%\\agy\\bin に置いてください")]
 
 

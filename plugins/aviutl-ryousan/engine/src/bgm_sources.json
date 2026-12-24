@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "フリー BGM と認める配布元（YMM4 版 P113・P128）。ここにある配布元の曲だけを「フリー」とし、ほかは市販の曲と同じく曲名だけを出す。規約は checked の日に配布元のページで読んだもの。音源は自動では落とさない（bot による収集を禁じる・自動の取得に触れていない）。似た曲を探す（段 C6d-3 で写す）ための欄: youtube_channels（作曲者の公式チャンネル。verified_by に確かめ方）、page_fetch（エンジンが曲のページを 1 ページずつ読んでよいか）、listen（聴き比べの試聴音源の取り方。none は取らない）、ai_listen（Gemini に聞かせてよいか）、title_pattern（公式の動画の題から曲名を取る形）。credit_required: 規約がクレジットの表記を求める（手で書いた投稿の説明に無ければ upload が止まる）。shared_host: page_hosts が誰でもファイルを置けるホスト（Google ドライブなど）なので、配布ページを track_page_patterns の形まで照らし、page_canonical の URL で記録する",
+  "note": "フリー BGM と認める配布元（YMM4 版 P113・P128）。ここにある配布元の曲だけを「フリー」とし、ほかは市販の曲と同じく曲名だけを出す。規約は checked の日に配布元のページで読んだもの。音源は自動では落とさない（bot による収集を禁じる・自動の取得に触れていない）。似た曲を探す（src.bgm similar）ための欄: youtube_channels（作曲者の公式チャンネル。verified_by に確かめ方）、page_fetch（エンジンが曲のページを 1 ページずつ読んでよいか）、listen（聴き比べの試聴音源の取り方。none は取らない）、ai_listen（Gemini に聞かせてよいか）、title_pattern（公式の動画の題から曲名を取る形）。credit_required: 規約がクレジットの表記を求める（手で書いた投稿の説明に無ければ upload が止まる）。shared_host: page_hosts が誰でもファイルを置けるホスト（Google ドライブなど）なので、配布ページを track_page_patterns の形まで照らし、page_canonical の URL で記録する",
   "distributors": [
     {
       "id": "sharou",

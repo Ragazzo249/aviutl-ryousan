@@ -2,7 +2,9 @@
 
 使い方:
   python -m src.bgm identify <参考の URL か mp4>                 # 曲を特定し、フリー BGM か「曲名だけ」かに分ける
+  python -m src.bgm similar <参考の URL か mp4> [--page <URL>...] # 参考に雰囲気の近いフリー BGM の候補（src/bgm_similar.py）
   python -m src.bgm register <参考の URL・記録の名前・目録の id> <落としたファイル> [--page <配布ページ>]
+  python -m src.bgm register <参考> <落としたファイル> --candidate <番号>  # similar の候補から選んだ曲を登録する
   python -m src.bgm list                                         # パックに登録したフリー BGM（台本の bgm に書く名前）
 
 特定の手段は、ショートのページの「サウンド」表示と yt-dlp のメタデータの曲名、手元で作った音声の指紋を Shazam に
@@ -12,7 +14,7 @@
 （URL・ダウンロードの記録・ファイルの情報・yt-dlp の名前の形）は登録も BGM の差し替えも断る。
 音源は各自の作業フォルダの bgm/<配布元>/ に置き、パックには目録の行（assets.json・music.json）だけを書く
 （配布元の規約が音源の再配布を禁じるため。YMM4 版 P114）。
-終了コード: 0 = 済み（identify は曲が分かった）、3 = identify で曲が分からない、1 = エラー（何も変えない）。
+終了コード: 0 = 済み（identify は曲が分かった・similar は候補あり）、3 = identify で曲が分からない・similar の候補が 0 件、1 = エラー（何も変えない）。
 """
 from __future__ import annotations
 
@@ -641,7 +643,10 @@ def options_for_not_free() -> list[dict]:
     return [
         {"id": "app", "label": "YouTube アプリのサウンドで付ける", "steps": list(APP_STEPS), "caveats": list(APP_CAVEATS)},
         {"id": "free", "label": "似た雰囲気のフリー BGM に替える",
-         "steps": ["パックに登録済みの曲（下の一覧）から選び、台本に \"bgm\": \"<id>\" を書いて量産する"],
+         "steps": ["python -m src.bgm similar <参考> で参考の BGM の特徴を出し、雰囲気の近いフリー BGM の候補を 2〜3 曲並べる"
+                   "（YouTube の作曲者の公式チャンネルとフリー BGM のサイト。決定 P30）",
+                   "選んだ曲は配布元のサイトから人が落とし、register <参考> <ファイル> --candidate <番号> で登録する",
+                   "パックに登録済みの曲（下の一覧）から選んでもよい。台本に \"bgm\": \"<id>\" を書いて量産する"],
          "choices": [{"id": t["use"], "title": t["title"], "artist": t["artist"]} for t in free]},
         {"id": "keep", "label": "そのまま（親の BGM）", "steps": ["台本に bgm を書かない"]},
     ]
@@ -784,9 +789,35 @@ def verify_song(src: Path, title: str, recognize: Recognize | None) -> str | Non
     return None
 
 
+def _from_similar(ref: str, no: int, sources: dict[str, dict]) -> tuple[dict, dict, str, str]:
+    """similar の候補（番号）の曲・配布元・配布ページ・参考の名前。"""
+    from . import bgm_similar
+    key = key_of(ref) if is_url(ref) else ref
+    rp = bgm_similar.record_path(key)
+    if not rp.is_file():
+        raise RyousanError(f"似た曲の候補の記録がありません: {rp}。先に python -m src.bgm similar <参考の URL か mp4> を流してください")
+    rec = load_json(rp, "似た曲の候補の記録")
+    c = next((x for x in rec.get("candidates", []) if x.get("no") == no), None)
+    if c is None:
+        raise RyousanError(f"候補 {no} は記録にありません（{', '.join(str(x.get('no')) for x in rec.get('candidates', []))} がある）")
+    dist = sources.get(c.get("distributor"))
+    if dist is None:
+        raise RyousanError(f"配布元 {c.get('distributor')!r} をこの版のプラグインが知りません（プラグインを更新してください）")
+    page = c.get("page_url") or ""
+    got = None if is_youtube_url(page) or not page.startswith("https://") else distributor_page(page, dist)
+    if not got:
+        raise RyousanError(f"候補 {no} の配布ページ {page} が配布元 {dist['name']} のサイトではありません")
+    page = got
+    if not c.get("artist"):
+        raise RyousanError(f"候補 {no} の作曲者が分かりません（配布元のページで確かめてください）")
+    cand = {"distributor": dist["id"], "name": dist["name"], "terms_url": c.get("terms_url") or dist.get("terms_url"),
+            "terms": dist["terms"], "checked": dist["checked"], "track_title": None}
+    return {"title": c["title"], "artist": c["artist"]}, cand, page, key
+
+
 def register(ref: str, file: str, page: str | None = None, pack_name: str | None = None, replace: bool = False,
              confirm_song: bool = False, verify: bool = True, recognize: Recognize | None = None,
-             today: str | None = None) -> dict:
+             today: str | None = None, candidate: int | None = None) -> dict:
     today = today or dt.date.today().isoformat()
     if is_url(file):
         if is_youtube_url(file):
@@ -811,6 +842,13 @@ def register(ref: str, file: str, page: str | None = None, pack_name: str | None
         cand = {"distributor": t["distributor"], "name": dist["name"], "terms_url": t.get("terms_url"),
                 "terms": dist["terms"], "checked": t["checked"]}
         page_url, how, ref_key = t["page_url"], None, None
+    elif candidate is not None:  # 似た曲の候補から選んだ曲（参考の曲そのものではない）
+        song, cand, page_url, ref_key = _from_similar(ref, candidate, sources)
+        dist = sources[cand["distributor"]]
+        check_audio_file(src, dist["formats"])
+        how = "similar"
+        pack = _pick_pack(pack_name)
+        t = None
     else:
         key = key_of(ref) if is_url(ref) else ref
         rp = record_path(key)
@@ -1079,6 +1117,8 @@ def print_identify(rec: dict, say=print) -> None:
         say(f"注意: {n}")
     if not song:
         say("曲: 分かりませんでした（効果音だけ・原曲が照合の対象に無い・照合が失敗した、のどれか）。BGM は親のままにします")
+        inp = rec.get("input") or {}
+        say(f"似た雰囲気のフリー BGM に替えるなら: python -m src.bgm similar \"{inp.get('url') or inp.get('path') or rec['key']}\"")
         return
     how = {"page": "ページのサウンド表示", "metadata": "yt-dlp のメタデータ", "shazam": "指紋照合の多数決",
            "local": "手持ちの曲との照合"}[song["how"]]
@@ -1126,17 +1166,34 @@ def main(argv=None) -> int:
     rg.add_argument("--replace", action="store_true", help="同じ曲を別の音源で登録し直す")
     rg.add_argument("--confirm-song", action="store_true", help="不確かな特定を耳で確かめた")
     rg.add_argument("--no-shazam", action="store_true", help="落としたファイルを指紋照合で確かめない")
+    rg.add_argument("--candidate", type=int, help="similar の候補の番号（参考に似た曲として選んだ曲を登録する）")
+    sp = sub.add_parser("similar", help="参考の BGM の特徴を出し、雰囲気の近いフリー BGM の候補を並べる")
+    sp.add_argument("target")
+    sp.add_argument("--page", action="append", default=[],
+                    help="検索で見つけた曲のページか、作曲者の公式チャンネルの動画の URL（何度でも）")
+    sp.add_argument("--query", action="append", default=[], help="検索語（既定は特徴から作る。何度でも）")
+    sp.add_argument("--no-youtube", action="store_true", help="YouTube を検索しない（--page だけを調べる）")
+    sp.add_argument("--no-gemini", action="store_true", help="Gemini（agy）を使わない（数値だけで並べる）")
+    sp.add_argument("--runs", type=int, default=3, help="Gemini に聴き比べさせる回数（平均を取る）")
     sub.add_parser("list", help="パックに登録したフリー BGM")
     a = ap.parse_args(argv)
     utf8_console()
     try:
+        if a.cmd == "similar":
+            from . import bgm_similar
+            rec = bgm_similar.similar(a.target, a.page, a.query, use_youtube=not a.no_youtube,
+                                      use_gemini=not a.no_gemini, runs=max(1, a.runs))
+            bgm_similar.print_similar(rec)
+            print(f"記録: {rec['record']}")
+            return 0 if rec["candidates"] else 3
         if a.cmd == "identify":
             rec = identify(a.target, use_shazam=not a.no_shazam)
             print_identify(rec)
             print(f"記録: {rec['record']}")
             return 0 if rec["song"] else 3
         if a.cmd == "register":
-            r = register(a.ref, a.file, a.page, a.pack, a.replace, a.confirm_song, verify=not a.no_shazam)
+            r = register(a.ref, a.file, a.page, a.pack, a.replace, a.confirm_song, verify=not a.no_shazam,
+                         candidate=a.candidate)
             head = {"registered": "登録しました", "copied": "作業フォルダに入れました（パックは変えていません）",
                     "known": "登録済みです（パックも作業フォルダも変えていません）" if not r["pack_changed"] else "登録済みです"}[r["status"]]
             print(f"{head}: {r['id']}（音源: {r['path']}）")
