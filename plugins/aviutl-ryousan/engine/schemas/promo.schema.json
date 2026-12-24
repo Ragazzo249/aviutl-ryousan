@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/promo.schema.json",
+  "title": "告知の中身（pack.json の promo 節。YMM4 版 P247）",
+  "description": "フォーマットの告知の枠（YMM4 版 P232）に入れる、利用者自身のチャンネルや商品の告知。チャンネルごとに 1 つなので素材パックの pack.json に置く。どの行・どの部品に入れるかはフォーマットの隣の当て方（<フォーマット名>.fill.json の promo。schemas/fill.schema.json）が持つ。promo の無いパックでは親の告知がそのまま残る",
+  "type": "object",
+  "required": ["version", "name", "lines", "slots"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "description": "告知するものの名前（チャンネル名・商品名）。記録と案内にだけ使う。画面の文字や台詞は lines・slots に書く", "type": "string", "minLength": 1 },
+    "kind": { "description": "告知するものの種類（channel・product・server など。記録にだけ使う）", "type": "string", "minLength": 1 },
+    "note": { "type": "string" },
+    "lines": {
+      "description": "台詞の役割の名前 → 台詞と読み。当て方の promo.lines が行に当てる。改行は \\n で書けば、親の行の改行の形に揃える",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["text", "reading"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "reading": { "description": "読み（台本の reading と同じ書き方）", "type": "string", "minLength": 1 },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "slots": {
+      "description": "部品の差し込み口の名前 → 中身。名前は旧キットの brand の slots（server_name・logo・gameplay_footage など。決定 68・77）に倣って自由に付け、当て方の promo.items が親のアイテムに当てる。中身は text・image・audio・video のどれか 1 つ。ファイルは pack.json からの相対パスか、パスの変数（${PACK} など）で書き、パックの目録（assets.json）に権利を書く",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z0-9_\\-]+$" },
+      "additionalProperties": {
+        "type": "object",
+        "oneOf": [
+          { "required": ["text"] },
+          { "required": ["image"] },
+          { "required": ["audio"] },
+          { "required": ["video"] }
+        ],
+        "properties": {
+          "text": { "description": "札（TextItem）の文字。改行は \\n", "type": "string", "minLength": 1 },
+          "image": { "description": "画像（ImageItem）。表示の大きさは親の画像の長い辺に合わせる", "type": "string", "minLength": 1 },
+          "audio": { "description": "音（AudioItem。名乗りの読み上げなど）。長さは親のアイテムのまま", "type": "string", "minLength": 1 },
+          "video": { "description": "録画（VideoItem）。この口を当てた親のアイテムに、start_sec から順に重ならない区間を割り当てる", "type": "string", "minLength": 1 },
+          "start_sec": { "description": "video の使い始め（秒。既定 0）", "type": "number", "minimum": 0 },
+          "want": { "description": "どんな中身か（素材を用意する人への説明）", "type": "string" },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

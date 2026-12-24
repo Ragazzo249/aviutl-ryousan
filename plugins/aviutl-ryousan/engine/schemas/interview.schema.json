@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yomogishort.local/schemas/interview.schema.json",
+  "title": "チャンネルの聞き取りの下書き（作業フォルダの interview/<パック名>/draft.json。YMM4 版 P333・P334）",
+  "description": "channel スキルが聞き取りの途中の答えを書く（docs/段B-B3.5-聞き取り.md 3.1 節・8 章）。steps に済んだ日を書いた段から先を続きとして聞く。パックに書くのは python -m src.interview write の 1 回だけ（半端な profile で量産が動かないように）。各節は、書くなら pack.json に入る形のまま全部書く（途中の節は書かずに asks に回す）。事実（核・ほかとの違い・ブランドの名前・告知の台詞と札・方針の文書とタイトルの決まりの各行）には from で出どころ（sources の id と場所）を付ける",
+  "type": "object",
+  "required": ["version", "pack", "steps"],
+  "properties": {
+    "version": { "const": 1 },
+    "pack": { "description": "書き込む素材パックの名前（素材パックのフォルダの直下のフォルダの名前にもなる）", "type": "string", "pattern": "^[a-z0-9][a-z0-9\\-]*$" },
+    "title": { "description": "パックの表示名（pack.json の title。無ければ brand.name）", "type": "string", "minLength": 1 },
+    "redo": { "description": "聞き取りの済んだパックをやり直す（利用者が頼んだときだけ true）", "type": "boolean" },
+    "steps": {
+      "description": "3.1 節の段ごとに済んだ日。null か無ければまだ。7（パックに書く）と 8（済みの印）は write が受け持つ",
+      "type": "object",
+      "properties": {
+        "purpose": { "$ref": "#/$defs/done" },
+        "materials": { "$ref": "#/$defs/done" },
+        "draft": { "$ref": "#/$defs/done" },
+        "rulings": { "$ref": "#/$defs/done" },
+        "confirm": { "$ref": "#/$defs/done" },
+        "never_show": { "$ref": "#/$defs/done" }
+      },
+      "additionalProperties": false
+    },
+    "written": { "description": "write がパックに書いた日（write が書く）", "$ref": "#/$defs/date" },
+    "purpose": {
+      "type": "object",
+      "required": ["purpose"],
+      "properties": {
+        "purpose": { "$ref": "profile.schema.json#/$defs/purpose" },
+        "purpose_note": { "$ref": "profile.schema.json#/properties/purpose_note" },
+        "kind_purposes": { "$ref": "profile.schema.json#/properties/kind_purposes" }
+      },
+      "additionalProperties": false
+    },
+    "formats_of": { "description": "フォーマットを借りるパック（pack.json の formats_of）", "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "formats_of_confirmed": { "description": "formats_of のパックが今、自分のチャンネルの動画に使われていても書いてよいと利用者が確かめた（YMM4 版 P338）", "type": "boolean" },
+    "ending": {
+      "description": "宣伝でない目的（knowledge・explain・learn・other）の動画の終わり方（設計 3.2 節・5.3 節。YMM4 版 P335）。none でなければ、締めの台詞を promo の lines に書く",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "description": "subscribe = チャンネル登録のお願い／next = 次の動画・関連の案内／none = 何も言わずに終わる／other = そのほか（note に言葉で）", "enum": ["subscribe", "next", "none", "other"] },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sources": { "$ref": "profile.schema.json#/properties/sources" },
+    "audience": { "$ref": "profile.schema.json#/properties/audience" },
+    "core": { "$ref": "profile.schema.json#/properties/core" },
+    "rulings": { "$ref": "profile.schema.json#/properties/rulings" },
+    "never_show": { "$ref": "profile.schema.json#/properties/never_show" },
+    "formats_without_promo": { "$ref": "profile.schema.json#/properties/formats_without_promo" },
+    "brand": { "$ref": "brand.schema.json" },
+    "domain": { "$ref": "domain.schema.json" },
+    "promo": { "$ref": "promo.schema.json" },
+    "channel": {
+      "description": "pack.json の channel。チャンネルがまだ無ければ youtube_channel_id は空でよい",
+      "type": "object",
+      "properties": {
+        "youtube_channel_id": { "type": "string" },
+        "min_views": { "type": "integer", "minimum": 0 },
+        "title_guide": { "type": "string", "pattern": "\\.md$" }
+      },
+      "additionalProperties": false
+    },
+    "policy": {
+      "description": "方針の文書（pack.json の policies が指す md。YMM4 版 P153）。write が md に書き、各行の終わりに出どころを添える",
+      "type": "object",
+      "required": ["file", "title", "about", "sections"],
+      "properties": {
+        "file": { "description": "パックからの相対パス", "type": "string", "pattern": "^[^/\\\\:]+\\.md$" },
+        "title": { "type": "string", "pattern": "\\S" },
+        "about": { "description": "policies の about（当てる動画）", "type": "string", "pattern": "\\S" },
+        "formats": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["heading", "points"],
+            "properties": {
+              "heading": { "type": "string", "pattern": "\\S" },
+              "points": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/point" } }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "title_policy": {
+      "description": "タイトルの決まり（channel.title_guide の md）の方針の節の行。新しく作る文書にだけ書く（ある文書は書き換えない）",
+      "type": "array",
+      "items": { "$ref": "#/$defs/point" }
+    },
+    "from": {
+      "description": "節の中の事実の出どころ。キーは brand.name・core.loop・core.difference・promo.lines.<役割>・promo.slots.<口>",
+      "type": "object",
+      "propertyNames": { "pattern": "^(brand\\.name|core\\.(loop|difference)|promo\\.(lines|slots)\\.[A-Za-z0-9_\\-]+)$" },
+      "additionalProperties": { "$ref": "#/$defs/refs" }
+    },
+    "asks": {
+      "description": "資料に無く、利用者に聞くこと（3.1 節の 5）。答えを書いたら消す",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "ask"],
+        "properties": {
+          "key": { "type": "string", "minLength": 1 },
+          "ask": { "type": "string", "pattern": "\\S" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "note": { "type": "string" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "done": { "oneOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }] },
+    "refs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source", "where"],
+        "properties": {
+          "source": { "description": "sources の id", "type": "string", "minLength": 1 },
+          "where": { "description": "資料のどこか（節・行・頁）。利用者の言葉なら聞いた日", "type": "string", "pattern": "\\S" },
+          "quote": { "description": "資料の文をそのまま（利用者の言葉ならその言葉）", "type": "string", "maxLength": 200 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "pattern": "\\S" },
+        "from": { "$ref": "#/$defs/refs" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

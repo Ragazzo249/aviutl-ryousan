@@ -99,6 +99,14 @@ def load_json(path: Path, what: str) -> dict:
     return data
 
 
+def save_json(path: Path, data: dict) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=2))
+        f.write("\n")
+
+
 # --- 素材パック（YMM4 版と同じ形。決定 P18） ---
 
 @dataclass(frozen=True)
