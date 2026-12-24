@@ -404,7 +404,7 @@ def test_yt_cache_and_errors(tmp_path):
         calls.append(args)
         if "bad" in args[-1]:
             return 1, b"", "ERROR: [youtube] bad: Private video"
-        return 0, json.dumps({"entries": [{"id": "aaaaaaaaaaa"}]}).encode(), ""
+        return 0, json.dumps({"entries": [{"id": "aaaaaaaaaaa", "view_count": 1}]}).encode(), ""
 
     yt = ref.YT(tmp_path, sleep=0, runner=runner)
     assert yt.search("マイクラ", 5)["entries"][0]["id"] == "aaaaaaaaaaa"
@@ -431,6 +431,32 @@ def test_yt_stops_after_bot_check(tmp_path):
     assert yt.video("bbbbbbbbbbb") == {"_error": ref.BLOCKED}
     assert yt.download("ccccccccccc", tmp_path / "v") is None
     assert len(calls) == 1  # 止まったあとは問い合わせない
+
+
+def test_lists_without_views_are_not_cached(tmp_path):
+    views = [None]
+
+    def runner(args, timeout):
+        return 0, json.dumps({"entries": [{"id": "aaaaaaaaaaa", "view_count": views[0]}]}).encode(), ""
+
+    yt = ref.YT(tmp_path, sleep=0, runner=runner)
+    assert yt.channel_shorts("UCx", 5)["entries"][0]["view_count"] is None
+    views[0] = 5300
+    assert yt.channel_shorts("UCx", 5)["entries"][0]["view_count"] == 5300  # 直ったら取り直す
+    views[0] = 1
+    assert yt.channel_shorts("UCx", 5)["entries"][0]["view_count"] == 5300  # 取れた一覧はキャッシュを使う
+
+
+def test_find_explains_when_no_channel_has_views(tmp_path):
+    yt = FakeYT(n=4, titles=GOOD)
+    whole = yt.channel_shorts
+    yt.channel_shorts = lambda cid, n: {"entries": [e | {"view_count": None} for e in whole(cid, n)["entries"]]}
+    rc, out = ref.find(O, _deps(yt), tmp_path)
+    assert ref.NO_BASE in out["notes"] and rc in (2, 3)
+    rc, out = ref.find(O, _deps(FakeYT(n=4, titles=GOOD)), tmp_path)
+    assert ref.NO_BASE not in out["notes"]
+    rc, out = ref.find(O, _deps(FakeYT(n=2, titles={0: "料理 0", 1: "料理 1"})), tmp_path)
+    assert out["funnel"]["再生の基準が取れたチャンネル"] == "0/0" and ref.NO_BASE not in out["notes"]  # 種が 1 本も残らない回
 
 
 class BlockingYT(FakeYT):

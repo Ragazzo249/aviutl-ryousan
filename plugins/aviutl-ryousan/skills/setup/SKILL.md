@@ -35,7 +35,7 @@ description: aviutl-ryousan（AviUtl ExEdit2 のショート量産）の初期�
 
 ## 2. Python を確かめる
 
-次を順に試し、最初に 3.10 以上が出たものを使う（以後「PC の Python」。`py -3.12` がダメなら `python` に置き換える）。
+次を順に試し、最初に 3.11 以上が出たものを使う（以後「PC の Python」。`py -3.12` がダメなら `python` に置き換える）。
 
 ```powershell
 py -3.12 --version; "rc=$LASTEXITCODE"
@@ -44,7 +44,7 @@ py -3.12 --version; "rc=$LASTEXITCODE"
 python --version; "rc=$LASTEXITCODE"
 ```
 
-どちらも失敗する・3.10 より古いときは止めて案内する: 「Python 3.12 を入れてください（`winget install Python.Python.3.12`、または python.org の Windows installer で *Add python.exe to PATH* に印を付ける）。入れたら Claude Code を開き直して、もう一度 setup してください。」
+どちらも失敗する・3.11 より古いときは止めて案内する: 「Python 3.12 を入れてください（`winget install Python.Python.3.12`、または python.org の Windows installer で *Add python.exe to PATH* に印を付ける）。入れたら Claude Code を開き直して、もう一度 setup してください。」
 
 ## 3. venv を作り、依存を入れる
 

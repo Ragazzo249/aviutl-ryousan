@@ -209,13 +209,17 @@ def resolve_channel(pack_name: str | None = None, channel: str | None = None, mi
 
 # --- 取得 ---
 
+# Shorts の一覧の再生数と登録者数を補うプラグイン（決定 P32）
+YTDLP_PLUGINS = ["--plugin-dirs", str(Path(__file__).resolve().parent.parent / "ytdlp_plugins")]
+
+
 def ytdlp_command() -> list[str]:
     """venv（setup が毎回最新に上げる。YMM4 版 P42）のものを先に、無ければ PATH のもの。"""
     if importlib.util.find_spec("yt_dlp") is not None:
-        return [sys.executable, "-m", "yt_dlp"]
+        return [sys.executable, "-m", "yt_dlp", *YTDLP_PLUGINS]
     found = shutil.which("yt-dlp")
     if found:
-        return [found]
+        return [found, *YTDLP_PLUGINS]
     raise RyousanError(YTDLP_GUIDE)
 
 

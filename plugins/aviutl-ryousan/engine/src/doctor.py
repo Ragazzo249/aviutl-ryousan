@@ -21,7 +21,7 @@ from .voice.engines import aquestalk_presets, ping
 from .errors import RyousanError
 
 OK, WARN, NG = "OK", "注意", "NG"
-MIN_PY = (3, 10)
+MIN_PY = (3, 11)
 
 
 @dataclass
@@ -36,7 +36,7 @@ def check_python() -> Row:
     v = sys.version_info
     s = f"{v.major}.{v.minor}.{v.micro}"
     if (v.major, v.minor) < MIN_PY:
-        return Row("Python", NG, s, "Python 3.12 を入れる（3.10 以上）")
+        return Row("Python", NG, s, "Python 3.12 を入れる（3.11 以上）")
     return Row("Python", OK, s)
 
 

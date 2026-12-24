@@ -254,10 +254,10 @@ def test_ytdlp_prefers_venv_over_path(monkeypatch):
     monkeypatch.setattr(titles.shutil, "which", lambda name: "C:/bin/yt-dlp.exe")
     monkeypatch.setattr(titles.importlib.util, "find_spec", lambda name: object())
     cmd = titles.ytdlp_command()
-    assert cmd == [titles.sys.executable, "-m", "yt_dlp"] and titles.ytdlp_where(cmd).startswith("venv: ")
+    assert cmd == [titles.sys.executable, "-m", "yt_dlp", *titles.YTDLP_PLUGINS] and titles.ytdlp_where(cmd).startswith("venv: ")
     monkeypatch.setattr(titles.importlib.util, "find_spec", lambda name: None)
     cmd = titles.ytdlp_command()
-    assert cmd == ["C:/bin/yt-dlp.exe"] and titles.ytdlp_where(cmd) == "PATH: C:/bin/yt-dlp.exe"
+    assert cmd == ["C:/bin/yt-dlp.exe", *titles.YTDLP_PLUGINS] and titles.ytdlp_where(cmd) == "PATH: C:/bin/yt-dlp.exe"
 
 
 @pytest.mark.parametrize("err,head", [

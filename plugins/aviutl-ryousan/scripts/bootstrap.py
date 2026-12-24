@@ -21,7 +21,7 @@ from pathlib import Path
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 LOCK = PLUGIN_ROOT / "engine" / "requirements.lock.txt"
 STAMP = "aviutl-ryousan-venv.json"
-MIN_PY = (3, 10)
+MIN_PY = (3, 11)
 CHECKED_PY = (3, 12)
 IMPORTS = "import jsonschema, referencing, PIL, numpy"  # 部品が増えたら、その import をここに足す（入っているかの確かめ）
 YTDLP_SPEC = "yt-dlp"
