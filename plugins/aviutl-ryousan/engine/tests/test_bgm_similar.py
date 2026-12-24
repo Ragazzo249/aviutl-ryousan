@@ -5,6 +5,7 @@ import struct
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from mini_env import Env
@@ -81,7 +82,7 @@ def test_voice_level_separates_steady_speech_band_from_music():
 
 def feats(**kw):
     f = {"duration_sec": 20.0, "bpm": 120.0, "bpm_confidence": 0.9, "loudness_db": -20.0, "brightness_db": -18.0,
-         "low_db": -6.0, "voice": 0.1, "build_up": [], "peak_sec": 4.0, "curve_db": []}
+         "low_db": -6.0, "voice": 0.1, "build_up": [], "peak_sec": 4.0, "timbre": [0.0] * 12, "mode": 0.0, "curve_db": []}
     f.update(kw)
     return f
 
@@ -93,19 +94,60 @@ def test_limits_are_honest_about_voice_and_beat():
     assert any("ピアノの独奏" in s for s in strong) and not any("ピアノの独奏" in s for s in bs.limits(feats(), True))
     weak_beat = bs.limits(feats(bpm=None, bpm_confidence=0.0), from_youtube=False)
     assert any("拍がはっきりしない" in s for s in weak_beat)
-    assert any("曲調" in s for s in weak_beat)
+    assert any("音色の近さだけ" in s for s in weak_beat)
     assert bs.words(feats(voice=0.9))["voice"] == "声が強く入っている"
 
 
 def test_compare_counts_double_tempo_as_close_and_says_the_difference():
     c = bs.compare(feats(bpm=120.0), feats(bpm=60.5, brightness_db=-10.0))
     assert c["bpm"]["octave"] == "候補が半分"
-    assert c["closeness"] > 0
+    assert c["closeness"] == 1.0  # 近さは音色だけで決め、速さは違いとして見せる
     w = bs.compare_words(c)
     assert any("半分" in s for s in w) and any("明るい" in s for s in w)
-    same = bs.compare(feats(), feats(bpm=121.0))
-    assert same["closeness"] > c["closeness"]
-    assert bs.compare_words(same)[0].startswith("速さはほぼ同じ")
+    assert bs.compare_words(bs.compare(feats(), feats(bpm=121.0)))[0].startswith("速さはほぼ同じ")
+    far = bs.compare(feats(mode=0.2), feats(timbre=[30.0] + [0.0] * 11, mode=-0.2))
+    assert 0 < far["closeness"] < 1 and "参考は長調、候補は短調らしい" in bs.compare_words(far)
+    assert not any("長調" in s for s in bs.compare_words(bs.compare(feats(mode=0.2), feats(mode=-0.05))))
+
+
+def chords(notes_list, bright: float, sec: float = 12.0) -> np.ndarray:
+    """和音の並び。bright は倍音の強さ（音色の明るさの代わり）。"""
+    t = np.arange(int(bs.TIMBRE_SR * sec)) / bs.TIMBRE_SR
+    x = np.zeros_like(t)
+    for i, notes in enumerate(notes_list):
+        on = (t * 2).astype(int) % len(notes_list) == i
+        for m in notes:
+            x += on * sum(bright ** (h - 1) * np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * h * t) for h in range(1, 7))
+    return (x / np.abs(x).max() * 0.3).astype(np.float32)
+
+
+C_MAJOR = [(60, 64, 67), (65, 69, 72), (67, 71, 74), (60, 64, 67)]
+A_MINOR = [(57, 60, 64), (62, 65, 69), (64, 68, 71), (57, 60, 64)]
+
+
+def test_mode_tells_major_from_minor():
+    assert bs.timbre_and_mode(chords(C_MAJOR, 0.3))[1] >= bs.MODE_SURE
+    assert bs.timbre_and_mode(chords(A_MINOR, 0.3))[1] <= -bs.MODE_SURE
+
+
+def test_timbre_ignores_volume_and_survives_speech_over_the_music():
+    soft, hard = chords(C_MAJOR, 0.2), chords(C_MAJOR, 0.8)
+    def dist(a, b):
+        return math.dist(bs.timbre_and_mode(a)[0], bs.timbre_and_mode(b)[0])
+    assert dist(soft, soft * 0.1) < 3 < dist(soft, hard)
+    # 声の代わり: 300〜3400 Hz の雑音を、切れ目を空けて音楽より 10 dB 大きく重ねる
+    rng, n = np.random.default_rng(0), len(soft)
+    spec = np.fft.rfft(rng.standard_normal(n))
+    freqs = np.fft.rfftfreq(n, 1 / bs.TIMBRE_SR)
+    spec[(freqs < 300) | (freqs > 3400)] = 0
+    speech = np.fft.irfft(spec, n) * (np.arange(n) / bs.TIMBRE_SR % 1.0 < 0.65)
+    mixed = (soft + speech / speech.std() * soft.std() * 3.2).astype(np.float32)
+    assert dist(mixed, soft) < dist(mixed, hard)
+
+
+def test_timbre_refuses_too_short_audio():
+    with pytest.raises(RyousanError, match="短すぎます"):
+        bs.timbre_and_mode(np.zeros(4000, np.float32))
 
 
 @need_ffmpeg
@@ -127,45 +169,6 @@ def test_measure_refuses_silence(tmp_path):
         w.writeframes(b"\0\0" * 16000 * 5)
     with pytest.raises(RyousanError, match="無音"):
         bs.measure(p)
-
-
-# --- Gemini の答え ---
-
-def test_parse_describe_and_compare_skip_broken_lines():
-    d = bs.parse_describe("前置き\nFEATURE|BPM|128\nFEATURE|主な楽器|ベース、キック\nFEATURE|知らない|x\nRECEIVED|はい|聞けた")
-    assert d == {"bpm": "128", "instruments": "ベース、キック", "received": "はい"}
-    got = bs.parse_compare("SIM|c1.wav|8|速さが同じ|音色が軽い\nSIM|c2.wav|高い|x|y\nSIM|c9.wav|5|x|y\nSIM|c3.wav|12|a|b",
-                           ["c1.wav", "c2.wav", "c3.wav"])
-    assert got["c1.wav"]["score"] == 8 and got["c1.wav"]["unlike"] == "音色が軽い"
-    assert "c2.wav" not in got and "c9.wav" not in got
-    assert got["c3.wav"]["score"] == 10
-
-
-def test_gemini_compare_sends_at_most_five_files_and_keeps_each_run(tmp_path):
-    ref = tmp_path / "ref.wav"
-    ref.write_bytes(b"r")
-    clips = []
-    for i in range(6):
-        p = tmp_path / f"x{i}.wav"
-        p.write_bytes(b"c")
-        clips.append((f"k{i}", p))
-    seen = []
-
-    def runner(agy, folder, text):
-        files = sorted(x.name for x in Path(folder).iterdir())
-        seen.append(len(files))
-        names = [n for n in files if n != "ref.wav"]
-        if folder.name.startswith("gemini_2_1"):
-            return None, "時間切れ"
-        return "\n".join(f"SIM|{n}|{len(n) + int(folder.name[7])}|似|違" for n in names), ""
-
-    got = bs.gemini_compare("agy", ref, clips, tmp_path, runs=3, runner=runner, workers=2)
-    assert len(seen) == 6 and max(seen) <= bs.MAX_AUDIO_PER_CALL
-    assert all(len(v) == 3 for v in got.values())
-    failed = [r for r in got["k5"] if "error" in r]
-    assert [r["run"] for r in failed] == [2]
-    s = bs.gemini_summary(got["k5"])
-    assert s["n"] == 2 and s["mean"] is not None and s["spread"][0] <= s["spread"][1]
 
 
 # --- YouTube の候補の確かめ ---
@@ -285,12 +288,10 @@ def test_listen_audio_follows_each_distributor(tmp_path):
 def test_sources_have_listen_and_channel_rules():
     for d in SOURCES["distributors"]:
         assert d["listen"]["how"] in ("page_audio", "official_video", "none") and d["listen"]["note"]
-        assert isinstance(d["ai_listen"], bool) and d["ai_note"]
         assert isinstance(d["page_fetch"], bool) and d["page_fetch_note"]
         for c in d["youtube_channels"]:
             assert c["id"].startswith("UC") and c["search_name"] and c["verified_by"]
     assert DISTS["opentracks"]["page_fetch"] is False and DISTS["opentracks"]["listen"]["how"] == "none"
-    assert DISTS["musmus"]["ai_listen"] is False
 
 
 def test_top_keeps_both_sources():
@@ -299,13 +300,13 @@ def test_top_keeps_both_sources():
     assert [c["no"] for c in bs.pick_top(ranked[:2])] == [1, 2]
 
 
-# --- 全体（外の通信と agy は偽物） ---
+# --- 全体（外の通信は偽物） ---
 
-def fake_world(tmp_path, agy_ok=True, searcher_hits=True):
+def fake_world(tmp_path, searcher_hits=True):
     ref = beat_wav(tmp_path / "src" / "ref.wav", 120.0)
     amacha_audio = beat_wav(tmp_path / "src" / "yume.wav", 118.0).read_bytes()
     maou_audio = beat_wav(tmp_path / "src" / "maou.wav", 90.0, hiss=1.0)
-    calls = {"agy": 0, "fetch": [], "search": []}
+    calls = {"fetch": [], "search": []}
 
     def ref_fetch(url, tmp):
         p = Path(tmp) / "ref.wav"
@@ -335,64 +336,43 @@ def fake_world(tmp_path, agy_ok=True, searcher_hits=True):
         shutil.copy(maou_audio, p)
         return p
 
-    def agy_runner(agy, folder, text):
-        calls["agy"] += 1
-        names = sorted(x.name for x in Path(folder).iterdir() if x.name != "ref.wav")
-        if not names:
-            return "FEATURE|BPM|120\nFEATURE|検索語|明るい ポップ\nRECEIVED|はい|聞けた", ""
-        return "\n".join(f"SIM|{n}|{7 if n == 'c1.wav' else 4}|速さが近い|楽器が違う" for n in names), ""
-
     kw = dict(ref_fetch=ref_fetch, searcher=searcher, info_getter=info_getter, page_fetch=page_fetch, yt_audio=yt_audio,
-              agy_check=(lambda: ("agy", "使える")) if agy_ok else (lambda: (None, "agy が見つからない")),
-              agy_runner=agy_runner, today="2026-11-21")
+              today="2026-11-21")
     return kw, calls
 
 
 @need_ffmpeg
-def test_similar_lists_candidates_from_youtube_and_sites_with_gemini_and_numbers(ws, tmp_path):
+def test_similar_lists_candidates_from_youtube_and_sites_with_numbers(ws, tmp_path):
     kw, calls = fake_world(tmp_path)
     rec = bs.similar("https://www.youtube.com/shorts/testvideo01", ["https://amachamusic.chagasi.com/music_yume.html"],
-                     runs=2, **kw)
-    assert rec["gemini"]["used"] and rec["description"]["keywords"] == "明るい ポップ"
+                     **kw)
     assert any("魔王魂" in q for q in rec["queries"]["youtube"]) and rec["queries"]["site"][0].startswith("site:")
     assert [x["channel"] for x in rec["excluded"]] == ["上げ直しのチャンネル"]
     srcs = {c["source"] for c in rec["candidates"]}
     assert srcs == {"site", "youtube"} and len(rec["top"]) == 2
     for c in rec["candidates"]:
         assert c["numeric"]["bpm"]["ref"] == pytest.approx(120.0, rel=0.03)
-        assert len(c["gemini"]["runs"]) == 2
-    assert calls["agy"] == 1 + 2  # 言葉の特徴 1 回 + 聴き比べ 2 回（候補 2 曲は 1 回に収まる）
+    assert rec["candidates"][0]["title"] == "夢"  # 参考と音色が同じ。もう 1 曲は高い音を足してある
+    assert rec["candidates"][0]["numeric"]["closeness"] > rec["candidates"][1]["numeric"]["closeness"]
     assert rec["temp_removed"]
     assert bs.record_path("testvideo01").is_file()
     lines = []
     bs.print_similar(rec, say=lines.append)
     text = "\n".join(lines)
-    for word in ("BPM", "試聴: https://", "配布ページ: https://", "規約: https://", "Gemini の似ている度合い", "1 回目",
+    for word in ("BPM", "試聴: https://", "配布ページ: https://", "規約: https://", "順位の決め方: 音色の近さ",
                  "数値の比較", "参考との違い", "外した候補", "一時ファイル", "--candidate"):
         assert word in text, word
 
 
 @need_ffmpeg
 def test_same_video_from_page_and_channel_is_one_candidate(ws, tmp_path):
-    kw, _ = fake_world(tmp_path, agy_ok=False)
+    kw, _ = fake_world(tmp_path)
     page = ('<title>また会える日まで（ピアノ14）｜魔王魂</title>'
             '<iframe src="https://www.youtube.com/embed/jrOpx6ho94M"></iframe>').encode("utf-8")
     kw["page_fetch"] = lambda url, timeout=30: page
     rec = bs.similar("https://www.youtube.com/shorts/testvideo01", ["https://maou.audio/bgm_piano14/"], **kw)
     assert [c["title"] for c in rec["candidates"]] == ["また会える日まで（ピアノ14）"]
     assert "also" not in rec["candidates"][0] and rec["candidates"][0]["numeric"]
-
-
-@need_ffmpeg
-def test_similar_without_agy_ranks_by_numbers_and_says_so(ws, tmp_path):
-    kw, calls = fake_world(tmp_path, agy_ok=False)
-    rec = bs.similar("https://www.youtube.com/shorts/testvideo01", ["https://amachamusic.chagasi.com/music_yume.html"], **kw)
-    assert calls["agy"] == 0 and not rec["gemini"]["used"]
-    assert rec["ranking"].startswith("数値の近さだけ")
-    assert rec["candidates"][0]["title"] == "夢"  # 118 BPM のほうが 90 BPM より参考（120）に近い
-    lines = []
-    bs.print_similar(rec, say=lines.append)
-    assert any("使っていません（agy が見つからない）" in s for s in lines)
 
 
 @need_ffmpeg
@@ -403,15 +383,6 @@ def test_similar_with_no_candidates(ws, tmp_path):
     lines = []
     bs.print_similar(rec, say=lines.append)
     assert any("見つかりませんでした" in s for s in lines)
-
-
-@need_ffmpeg
-def test_local_mp4_is_not_sent_to_gemini(ws, tmp_path):
-    kw, calls = fake_world(tmp_path)
-    local = beat_wav(tmp_path / "自作.wav", 120.0)
-    rec = bs.similar(str(local), ["https://amachamusic.chagasi.com/music_yume.html"], use_youtube=False, **kw)
-    assert calls["agy"] == 0 and "手元の mp4" in rec["gemini"]["reason"]
-    assert rec["candidates"][0]["numeric"]
 
 
 # --- 候補から選んだ曲の登録 ---
@@ -459,22 +430,17 @@ def test_not_free_options_offer_the_similar_search(ws):
 
 
 def test_youtube_queries_search_inside_official_channels_and_once_overall():
-    qs = bs.youtube_queries({"keywords": "明るい ポップ 爽やか"}, feats(), SOURCES, [])
+    qs = bs.youtube_queries(feats(), SOURCES, ["明るい ポップ 爽やか"])
     inside = [q for q in qs if q["channel"]]
     assert {q["query"] for q in inside} == {"明るい", "ポップ", "爽やか"}
     assert {q["channel"] for q in inside} == {SHAROU_CH, MAOU_CH, MUSMUS_CH, DORAICHI_CH}
     assert [q["query"] for q in qs if not q["channel"]] == ["明るい ポップ 爽やか フリーBGM"]
-    assert bs.youtube_queries({}, feats(), SOURCES, ["和風"])[0]["query"] == "和風"
+    assert bs.youtube_queries(feats(), SOURCES, ["和風"])[0]["query"] == "和風"
 
 
 def test_sharou_terms_come_from_the_track_page():
     assert bs.terms_for("https://dl.tracks.co.jp/?m=c3dfb7", DISTS["sharou"]) == "https://dl.tracks.co.jp/l?m=c3dfb7"
     assert bs.terms_for("https://maou.audio/bgm_piano14/", DISTS["maou"]) == "https://maou.audio/rule/"
-
-
-def test_gemini_reasons_do_not_show_file_names():
-    got = bs.parse_compare("SIM|c2.wav|6|ref.wavと同じく軽快|ref.wavより c2.wav は軽い", ["c2.wav"])
-    assert got["c2.wav"]["like"] == "参考と同じく軽快" and got["c2.wav"]["unlike"] == "参考より この候補は軽い"
 
 
 @need_ffmpeg
@@ -495,7 +461,7 @@ def test_candidates_without_preview_do_not_use_up_the_listening_slots(ws, tmp_pa
 
     kw.update(searcher=searcher, info_getter=info_getter)
     rec = bs.similar("https://www.youtube.com/shorts/testvideo01", ["https://amachamusic.chagasi.com/music_yume.html"],
-                     runs=1, **kw)
+                     **kw)
     by = {c["distributor"]: c for c in rec["candidates"]}
     assert by["amacha"]["listen"]["done"] and by["maou"]["listen"]["done"]
     assert not by["opentracks"]["listen"]["done"] and "自動の収集" in by["opentracks"]["listen"]["reason"]
@@ -509,7 +475,9 @@ def test_desc_summary_takes_the_track_description_not_links():
     assert bs.desc_summary("https://a.example/\n#freebgm") is None
 
 
-def test_search_words_without_gemini_use_tag_like_words():
-    qs = bs.site_queries({}, feats(bpm=130.0, low_db=-2.0), SOURCES, [])
+def test_search_words_use_tag_like_words():
+    qs = bs.site_queries(feats(bpm=130.0, low_db=-2.0), SOURCES, [])
     assert qs[0] == "site:amachamusic.chagasi.com アップテンポ ダンス"
-    assert bs.site_queries({}, feats(bpm=None, bpm_confidence=0.0), SOURCES, [])[0].endswith(" BGM")
+    assert bs.site_queries(feats(bpm=None, bpm_confidence=0.0), SOURCES, [])[0].endswith(" BGM")
+    # 声が強い参考では、声に引っ張られた速さの言葉を使わない
+    assert bs.site_queries(feats(bpm=170.0, voice=0.9, mode=-0.3), SOURCES, [])[0] == "site:amachamusic.chagasi.com 切ない"

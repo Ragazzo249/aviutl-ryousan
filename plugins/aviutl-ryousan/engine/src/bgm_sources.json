@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "フリー BGM と認める配布元（YMM4 版 P113・P128）。ここにある配布元の曲だけを「フリー」とし、ほかは市販の曲と同じく曲名だけを出す。規約は checked の日に配布元のページで読んだもの。音源は自動では落とさない（bot による収集を禁じる・自動の取得に触れていない）。似た曲を探す（src.bgm similar）ための欄: youtube_channels（作曲者の公式チャンネル。verified_by に確かめ方）、page_fetch（エンジンが曲のページを 1 ページずつ読んでよいか）、listen（聴き比べの試聴音源の取り方。none は取らない）、ai_listen（Gemini に聞かせてよいか）、title_pattern（公式の動画の題から曲名を取る形）。credit_required: 規約がクレジットの表記を求める（手で書いた投稿の説明に無ければ upload が止まる）。shared_host: page_hosts が誰でもファイルを置けるホスト（Google ドライブなど）なので、配布ページを track_page_patterns の形まで照らし、page_canonical の URL で記録する",
+  "note": "フリー BGM と認める配布元（YMM4 版 P113・P128）。ここにある配布元の曲だけを「フリー」とし、ほかは市販の曲と同じく曲名だけを出す。規約は checked の日に配布元のページで読んだもの。音源は自動では落とさない（bot による収集を禁じる・自動の取得に触れていない）。似た曲を探す（src.bgm similar）ための欄: youtube_channels（作曲者の公式チャンネル。verified_by に確かめ方）、page_fetch（エンジンが曲のページを 1 ページずつ読んでよいか）、listen（聴き比べの試聴音源の取り方。none は取らない）、title_pattern（公式の動画の題から曲名を取る形）。credit_required: 規約がクレジットの表記を求める（手で書いた投稿の説明に無ければ upload が止まる）。shared_host: page_hosts が誰でもファイルを置けるホスト（Google ドライブなど）なので、配布ページを track_page_patterns の形まで照らし、page_canonical の URL で記録する",
   "distributors": [
     {
       "id": "sharou",
@@ -29,8 +29,6 @@
         "auto_download": "規約に記載なし。配布ページに「同意する」のボタンがあるので自動では落とさない"
       },
       "listen": {"how": "none", "note": "配布ページは「同意する」の先にしか曲が無いので、試聴音源を自動では取らない。人が公式チャンネルの動画で試聴する"},
-      "ai_listen": false,
-      "ai_note": "試聴音源を自動で取らないので聞かせない",
       "youtube_channels": [
         {"id": "UCfjca6Z_wpyinTqHdIYJ49Q", "name": "Sharou", "search_name": "しゃろう",
          "verified_by": "チャンネルの説明が DOVA-SYNDROME のしゃろうの作曲者ページ（composer=106）と作曲者の Xにリンクし、動画の説明欄に「当チャンネル所有者のしゃろうが作曲」とある（2026-11-21）"}
@@ -66,8 +64,6 @@
         "auto_download": "禁止（サイト利用規約: bot などのプログラムでコンテンツを自動で集めない）"
       },
       "listen": {"how": "none", "note": "サイト利用規約が bot での自動の収集を禁じるので、試聴音源を取らない。人が曲のページか作曲者の公式チャンネルの動画で試聴する"},
-      "ai_listen": false,
-      "ai_note": "試聴音源を自動で取らないので聞かせない",
       "youtube_channels": [],
       "tracks": [
         {"title": "2:23 AM", "artist": "しゃろう", "page_url": "https://opentracks.com/bgm/detail/13494"}
@@ -102,8 +98,6 @@
         "auto_download": "規約に自動の取得の禁止は無く、robots.txt も無い。直リンクでの使用は禁止。音源は配布ページから人が落とす（聴き比べの試聴だけ、曲のページの mp3 を 1 曲ずつ一時フォルダに取り、終わると消す）"
       },
       "listen": {"how": "page_audio", "note": "曲のページの「ダウンロード」の mp3 を 1 曲ずつ一時フォルダに取り、聴き比べたら消す"},
-      "ai_listen": true,
-      "ai_note": "規約に AI の条項は無い（2026-11-21）",
       "youtube_channels": [],
       "tracks": [],
       "checked": "2026-11-21"
@@ -139,8 +133,6 @@
         "auto_download": "robots.txt が音源の置き場（/dl/）を禁じる。音源は人が曲のページから落とす"
       },
       "listen": {"how": "official_video", "note": "配布元の曲のページの試聴は公式チャンネルの YouTube 動画（「動画で試聴」の埋め込み）で、音源の置き場（/dl/）は robots.txt が禁じる。聴き比べにはその公式動画の音を一時フォルダに取り、終わると消す（YMM4 版 P130）"},
-      "ai_listen": true,
-      "ai_note": "規約が禁じるのは AI によるアレンジと AI の学習への利用。似ているかの判定はどちらでもないので聞かせる",
       "youtube_channels": [
         {"id": "UCvNnyy0_KxpJegpv3ytVM5Q", "name": "Koichi Morita Channel", "search_name": "魔王魂",
          "verified_by": "https://maou.audio/koichi/ と曲のページが このチャンネルにリンクし、動画を試聴に埋め込む（2026-11-21）"}
@@ -177,8 +169,6 @@
         "auto_download": "広告をブロックした状態でのダウンロードは不可。サイト以外から入手した音源（YouTube の配信を含む）は規約の対象外。音源は人がサイトで落とす"
       },
       "listen": {"how": "none", "note": "サイト以外から入手した音源は規約の対象外で、広告をブロックしたダウンロードも不可なので、試聴音源を自動では取らない。人が公式チャンネルの動画で試聴する"},
-      "ai_listen": false,
-      "ai_note": "規約が AI への読み込み（改変）と、AI・機械学習の学習データとしての利用を禁じる",
       "youtube_channels": [
         {"id": "UCQuMmwxT25MPI1E0YXwARhA", "name": "MusMus Channel", "search_name": "MusMus",
          "verified_by": "https://musmus.main.jp/ と https://musmus.main.jp/info.html がこのチャンネルにリンクし、動画の説明欄がサイトと規約にリンクする（2026-11-21）"}
@@ -216,8 +206,6 @@
         "auto_download": "記載なし。配布は Google ドライブの共有フォルダで、音源は人がフォルダから落とす（エンジンはフォルダを読まない）"
       },
       "listen": {"how": "none", "note": "配布先の Google ドライブのフォルダをエンジンは読まず、規約に試聴音源を取ってよいとの記載も無いので、自動では取らない。人が公式チャンネルの動画で試聴する"},
-      "ai_listen": false,
-      "ai_note": "試聴音源を自動で取らないので聞かせない（規約に AI の条項は無い。作曲者は楽曲に AI を使っていないと明記）",
       "youtube_channels": [
         {"id": "UCurPccxRqopg3hTXsrgzNLw", "name": "どらいち", "search_name": "どらいち",
          "verified_by": "動画 BMDGZK9nW_s（High Velocity）の説明欄に「楽曲の著作権は『どらいち』が所有」「当制作の楽曲は、一切AIを使用せず」とあり、フリー BGM の配布先としてこの Google ドライブのフォルダと利用規約を載せる。チャンネルの ID は yt-dlp のメタデータ（2026-11-28）"}

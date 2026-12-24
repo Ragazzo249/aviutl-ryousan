@@ -1173,16 +1173,13 @@ def main(argv=None) -> int:
                     help="検索で見つけた曲のページか、作曲者の公式チャンネルの動画の URL（何度でも）")
     sp.add_argument("--query", action="append", default=[], help="検索語（既定は特徴から作る。何度でも）")
     sp.add_argument("--no-youtube", action="store_true", help="YouTube を検索しない（--page だけを調べる）")
-    sp.add_argument("--no-gemini", action="store_true", help="Gemini（agy）を使わない（数値だけで並べる）")
-    sp.add_argument("--runs", type=int, default=3, help="Gemini に聴き比べさせる回数（平均を取る）")
     sub.add_parser("list", help="パックに登録したフリー BGM")
     a = ap.parse_args(argv)
     utf8_console()
     try:
         if a.cmd == "similar":
             from . import bgm_similar
-            rec = bgm_similar.similar(a.target, a.page, a.query, use_youtube=not a.no_youtube,
-                                      use_gemini=not a.no_gemini, runs=max(1, a.runs))
+            rec = bgm_similar.similar(a.target, a.page, a.query, use_youtube=not a.no_youtube)
             bgm_similar.print_similar(rec)
             print(f"記録: {rec['record']}")
             return 0 if rec["candidates"] else 3

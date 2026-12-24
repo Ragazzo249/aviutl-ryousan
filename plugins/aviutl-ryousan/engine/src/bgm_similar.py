@@ -3,19 +3,17 @@
 使い方:
   python -m src.bgm similar <参考の URL か mp4> [--page <曲のページか公式の動画の URL> ...]
 
-1. 参考の BGM の特徴を出す: 数値（BPM・音量・明るさ・低音・盛り上がりの位置・声の強さ）は手元で測る。
-   agy（Gemini）があれば、雰囲気（曲調・主な楽器・ジャンル）を言葉にしてもらう（任意の依存）。
+1. 参考の BGM の特徴（音色・BPM・長調か短調か・明るさ・低音・盛り上がりの位置・声の強さ）を手元で測る。
+   音はどこにも送らない。
 2. 候補を集める: YouTube は作曲者の公式チャンネル（bgm_sources.json の youtube_channels）の動画だけを採り、
    説明欄から配布元のページにたどれないものは外す。フリー BGM のサイトは巡回しない。Claude が検索エンジンで見つけた
    曲のページを --page で 1 ページずつ渡し、配布元のサイトかを確かめて読む。
-3. 聴き比べる: 配布元の試聴音源（listen が許す配布元だけ）を一時フォルダに 1 曲ずつ取り、数値を比べ、
-   agy があれば参考と一緒に 5 個まで聞かせて「似ている度合い」と理由を出させる（既定 3 回の平均）。
+3. 聴き比べる: 配布元の試聴音源（listen が許す配布元だけ）を一時フォルダに 1 曲ずつ取り、音色の近い順に並べる。
    一時ファイルは終わると消す。音源の登録は今までどおり人が配布元から落として register する。
 """
 from __future__ import annotations
 
 import array
-import concurrent.futures
 import datetime as dt
 import html
 import json
@@ -30,8 +28,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+
 from . import bgm, titles
-from .agy import AGY_MODEL, agy_availability, run_agy
 from .config import load_json, save_json
 from .errors import RyousanError
 
@@ -46,9 +45,6 @@ EPS = 1e-9
 VOICE_STRONG = 0.6
 VOICE_SOME = 0.3
 
-MAX_AUDIO_PER_CALL = 5   # 一度に多く送ると NOT_FOUND 404 になることがある
-RUNS = 3
-CLIP_SEC = 30.0
 MAX_LISTEN = 8
 MIN_TRACK_SEC = 30
 TOP_N = 3
@@ -216,10 +212,72 @@ def measure(path: Path, start: float | None = None, dur: float | None = None) ->
     per = int(BLOCK_SEC * SR / HOP)
     fb, lb = blocks(db["full"], per), blocks(db["low"], per)
     peak = max(range(len(fb)), key=lambda i: _mean(fb[i:i + 4])) if fb else 0
+    timbre, mode = timbre_and_mode(decode_float(path, start, dur))
     return {"duration_sec": round(n * HOP / SR, 1), "bpm": bpm, "bpm_confidence": conf,
             "loudness_db": round(loud, 1), "brightness_db": round(bright, 1), "low_db": round(lowr, 1),
             "voice": voice, "build_up": build_up(fb, lb), "peak_sec": float(peak) * BLOCK_SEC,
-            "curve_db": [round(v, 1) for v in fb]}
+            "timbre": timbre, "mode": mode, "curve_db": [round(v, 1) for v in fb]}
+
+
+TIMBRE_SR = 22050
+TIMBRE_N = 2048
+TIMBRE_HOP = 1024
+MELS = 26
+TIMBRE_DIM = 12
+QUIET_PCT = 20       # 帯域ごとの静かな側の値。声の切れ目に残る BGM の音色を拾う（決定 P30 の実測）
+TIMBRE_SCALE = 40.0  # 音色の差を 0〜1 の近さに直す幅（順位は変わらない）
+MEL_FLOOR = 1e-7     # −70 dB
+MODE_SURE = 0.1      # 長調・短調の当てはまりの差がこれ未満なら、どちらとも言わない
+
+# Krumhansl-Kessler の調の型（主音から半音ずつ）
+KEY_MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+KEY_MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+
+
+def _mel_bank(freqs: np.ndarray, lo: float = 60.0, hi: float = 10000.0) -> np.ndarray:
+    mel = np.linspace(2595 * np.log10(1 + lo / 700), 2595 * np.log10(1 + hi / 700), MELS + 2)
+    hz = 700 * (10 ** (mel / 2595) - 1)
+    return np.array([np.clip(np.minimum((freqs - a) / (b - a), (c - freqs) / (c - b)), 0, None)
+                     for a, b, c in zip(hz, hz[1:], hz[2:])])
+
+
+def timbre_and_mode(x: np.ndarray) -> tuple[list[float], float]:
+    """(音色の輪郭, 長調らしさ)。輪郭は MFCC の 1〜12 番目で、0 番目（音量）は入れない。長調らしさは正なら長調、負なら短調。"""
+    n = (len(x) - TIMBRE_N) // TIMBRE_HOP + 1
+    if n < 20:
+        raise RyousanError("音声が短すぎます（音色を測れない）")
+    frames = np.lib.stride_tricks.sliding_window_view(x, TIMBRE_N)[::TIMBRE_HOP][:n]
+    mag = np.abs(np.fft.rfft(frames * np.hanning(TIMBRE_N), axis=1))
+    power = (mag ** 2).sum(axis=1)
+    if power.max() <= 0:
+        raise RyousanError("ほぼ無音です（音色を測れない）")
+    mag = mag[power > power.max() * 1e-5]
+    freqs = np.fft.rfftfreq(TIMBRE_N, 1 / TIMBRE_SR)
+    mel = (mag ** 2) @ _mel_bank(freqs).T
+    mel_db = 10 * np.log10(mel / mel.max() + MEL_FLOOR)  # 曲ごとの最大に対する値にして、音量の違いを消す
+    quiet = np.percentile(mel_db, QUIET_PCT, axis=0)
+    k = np.arange(1, TIMBRE_DIM + 1)[:, None]
+    timbre = math.sqrt(2 / MELS) * np.cos(np.pi * k * (np.arange(MELS) + 0.5) / MELS) @ quiet
+
+    band = (freqs > 65) & (freqs < 2000)
+    pitch = (np.round(12 * np.log2(freqs[band] / 440)) + 69).astype(int) % 12
+    chroma = np.bincount(pitch, weights=np.sqrt(mag[:, band]).mean(axis=0), minlength=12) / np.bincount(pitch, minlength=12)
+    if chroma.std() < EPS:
+        return [round(float(v), 2) for v in timbre], 0.0
+    fit = [max(float(np.corrcoef(np.roll(t, r), chroma)[0, 1]) for r in range(12)) for t in (KEY_MAJOR, KEY_MINOR)]
+    return [round(float(v), 2) for v in timbre], round(fit[0] - fit[1], 2)
+
+
+def decode_float(path: Path, start: float | None = None, dur: float | None = None) -> np.ndarray:
+    cmd = ["ffmpeg", "-v", "error"] + (["-ss", f"{start:.2f}"] if start else []) + ["-i", str(path)]
+    cmd += (["-t", f"{dur:.2f}"] if dur else []) + ["-vn", "-ac", "1", "-ar", str(TIMBRE_SR), "-f", "f32le", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RyousanError(f"ffmpeg で音声を読めません: {e}")
+    if r.returncode != 0:
+        raise RyousanError(f"ffmpeg で音声を読めません: {r.stderr.decode('utf-8', errors='replace').strip()[-200:]}")
+    return np.frombuffer(r.stdout[:len(r.stdout) // 4 * 4], np.float32)
 
 
 def words(f: dict) -> dict:
@@ -241,7 +299,9 @@ def words(f: dict) -> dict:
     bass = "低音が厚い" if lo > -4 else ("低音はふつう" if lo > -10 else "低音が薄い")
     v = f["voice"]
     voice = "声が強く入っている" if v >= VOICE_STRONG else ("声が少し入っている" if v >= VOICE_SOME else "声は目立たない")
-    return {"speed": speed, "tone": tone, "bass": bass, "voice": voice}
+    m = f["mode"]
+    mode = "長調らしい" if m >= MODE_SURE else ("短調らしい" if m <= -MODE_SURE else "長調か短調かは不確か")
+    return {"speed": speed, "tone": tone, "bass": bass, "voice": voice, "mode": mode}
 
 
 def limits(f: dict, from_youtube: bool) -> list[str]:
@@ -258,14 +318,16 @@ def limits(f: dict, from_youtube: bool) -> list[str]:
         out.append("拍がはっきりしない（打楽器が無い・弱い）ので BPM は出せないか不確か")
     else:
         out.append("BPM は 2 倍・半分を取り違えることがある")
-    out.append("曲調（長調・短調）・楽器・ジャンルは数値では出せない（Gemini があればそちらで言葉にする）")
+    out.append("長調か短調かは音の並びからの見当で、外れることがある。楽器・ジャンルは数値では出せない")
+    out.append("並べる順は音色の近さだけで決める。速さ・長短・ノリの違いは「参考との違い」と試聴で確かめる")
     if from_youtube:
         out.append("参考の音声は YouTube の配信の音（圧縮済み）。測ったあと一時フォルダごと消す")
     return out
 
 
 def compare(ref: dict, cand: dict) -> dict:
-    """数値の比べ（差と、0〜1 の近さ）。BPM は 2 倍・半分も同じ拍とみなす。"""
+    """数値の比べ（差と、0〜1 の近さ）。近さは音色だけで決める（BPM・長短を混ぜると、同じジャンルの曲が上に来にくく
+    なった。決定 P30 の実測）。BPM は 2 倍・半分も同じ拍とみなす。"""
     out = {}
     if ref.get("bpm") and cand.get("bpm"):
         r = cand["bpm"] / ref["bpm"]
@@ -277,12 +339,8 @@ def compare(ref: dict, cand: dict) -> dict:
     out["low"] = {"ref": ref["low_db"], "cand": cand["low_db"], "diff": round(cand["low_db"] - ref["low_db"], 1)}
     out["loudness"] = {"ref": ref["loudness_db"], "cand": cand["loudness_db"],
                        "diff": round(cand["loudness_db"] - ref["loudness_db"], 1)}
-    parts = []
-    if "bpm" in out:
-        parts.append(max(0.0, 1 - out["bpm"]["ratio_off"] / 0.25) * (0.8 if out["bpm"]["octave"] != "同じ" else 1.0))
-    parts.append(max(0.0, 1 - abs(out["brightness"]["diff"]) / 12))
-    parts.append(max(0.0, 1 - abs(out["low"]["diff"]) / 12))
-    out["closeness"] = round(_mean(parts), 2)
+    out["mode"] = {"ref": ref["mode"], "cand": cand["mode"]}
+    out["closeness"] = round(math.exp(-math.dist(ref["timbre"], cand["timbre"]) / TIMBRE_SCALE), 2)
     return out
 
 
@@ -306,77 +364,11 @@ def compare_words(c: dict) -> list[str]:
     d = c["low"]["diff"]
     if abs(d) >= 4:
         out.append(f"候補のほうが低音が{'厚い' if d > 0 else '薄い'}（{d:+.1f} dB）")
+    r, k = c["mode"]["ref"], c["mode"]["cand"]
+    if abs(r) >= MODE_SURE and abs(k) >= MODE_SURE and r * k < 0:
+        out.append(f"参考は{'長調' if r > 0 else '短調'}、候補は{'長調' if k > 0 else '短調'}らしい")
     if not out:
-        out.append("音色・低音の量は近い")
-    return out
-
-
-# --- agy（Gemini）に聞かせる文と答えの読み方 ---
-
-_LISTEN_RULES = (
-    "- 必ずモデルとして音を直接聞いて判断すること。Python・ffmpeg・librosa などで波形やスペクトルを解析するコードは"
-    "書かない・実行しない。コマンド・ターミナルは使わない（ファイルの一覧も不要。名前は上に書いたとおり）。"
-    "ファイル名・サイズ・時刻から推測しない。このフォルダの外は見ない。ファイルを作成・変更しない。\n"
-    "- 進め方: 文字だけの応答を返さずに、続けて read_file でファイルを読み込む（文字だけの応答を返すとそこで終わる）。"
-    "全部の行を書き終えるまで止まらない。同じファイルを聞き直すのは 1 回まで。\n")
-
-DESCRIBE_ITEMS = (("bpm", "BPM"), ("mood", "明るさ・曲調"), ("instruments", "主な楽器"), ("genre", "ジャンル"),
-                  ("build", "盛り上がりの位置"), ("keywords", "検索語"))
-
-
-def describe_prompt() -> str:
-    return (
-        "ref.wav は YouTube ショートの音声（BGM に声・効果音が重なっていることがある）。声と効果音は無視して、"
-        "BGM だけの雰囲気を言葉にしてください。\n" + _LISTEN_RULES +
-        "- 答えは標準出力にだけ書く。次の 6 行を必ず出す（区切りは半角の |）:\n"
-        "FEATURE|BPM|<数字だけ。分からなければ ?>\n"
-        "FEATURE|明るさ・曲調|<明るい・切ない・不穏 など。長調か短調かも>\n"
-        "FEATURE|主な楽器|<聞こえる楽器を 2〜4 個>\n"
-        "FEATURE|ジャンル|<ポップ・ロック・Lo-fi・チップチューン・オーケストラ など>\n"
-        "FEATURE|盛り上がりの位置|<何秒ごろに何が入るか。無ければ 一定>\n"
-        "FEATURE|検索語|<フリー BGM のサイトで探すときの日本語の言葉を空白区切りで 2〜4 個>\n"
-        "- 最後に 1 行: RECEIVED|はい/いいえ/一部|音声として受け取れたかの根拠")
-
-
-def parse_describe(text: str | None) -> dict:
-    out = {}
-    labels = {label: key for key, label in DESCRIBE_ITEMS}
-    for ln in (text or "").splitlines():
-        p = [x.strip() for x in ln.strip().split("|")]
-        if len(p) >= 3 and p[0] == "FEATURE" and p[1] in labels and p[2]:
-            out[labels[p[1]]] = p[2]
-        if len(p) >= 2 and p[0] == "RECEIVED":
-            out["received"] = p[1]
-    return out
-
-
-def compare_prompt(names: list[str]) -> str:
-    clips = " ".join(names)
-    return (
-        "ref.wav は YouTube ショートの音声（BGM に声・効果音が重なっていることがある）。声と効果音は無視して、ref.wav の BGM と、"
-        f"候補の {clips}（フリー BGM の試聴音源。声は入っていない）を 1 つずつ聞き比べ、雰囲気がどれだけ似ているかを"
-        "採点してください。曲が同じかではなく、ショートの BGM として差し替えたときに雰囲気が近いか"
-        "（速さ・明るさ・楽器・ジャンル・ノリ）で決める。\n" + _LISTEN_RULES +
-        "- 答えは標準出力にだけ書く。候補 1 つにつき 1 行、次の形式（区切りは半角の |）:\n"
-        "SIM|ファイル名|似ている度合い 0〜10 の整数|似ている点を 1 文|違う点を 1 文\n"
-        "- 最後に 1 行: RECEIVED|はい/いいえ/一部|音声として受け取れたかの根拠")
-
-
-def _plain(t: str) -> str:
-    """答えの中のファイル名（ref.wav・c1.wav）を言葉に直す（利用者にはファイル名が見えないため）。"""
-    t = re.sub(r"ref\.wav\s*(の|は|が|と|より)?", lambda m: "参考" + (m.group(1) or ""), t)
-    return re.sub(r"c\d+\.wav\s*", "この候補", t).strip()
-
-
-def parse_compare(text: str | None, names: list[str]) -> dict[str, dict]:
-    out = {}
-    for ln in (text or "").splitlines():
-        p = [x.strip() for x in ln.strip().split("|")]
-        if len(p) >= 5 and p[0] == "SIM" and p[1] in names:
-            m = re.match(r"^\d+(?:\.\d+)?", p[2])
-            if not m:
-                continue
-            out[p[1]] = {"score": max(0.0, min(10.0, float(m.group()))), "like": _plain(p[3]), "unlike": _plain(p[4])}
+        out.append("高域・低音の量は近い")
     return out
 
 
@@ -534,25 +526,26 @@ def terms_for(page: str, d: dict) -> str | None:
     return d.get("terms_url")
 
 
-def _keywords(desc: dict, f: dict, extra: list[str]) -> list[str]:
+def _keywords(f: dict, extra: list[str]) -> list[str]:
     if extra:
         return list(extra)
-    if desc.get("keywords"):
-        return [desc["keywords"]]
     w = words(f)
-    k = " ".join(x for x in (SEARCH_WORDS.get(w["speed"]), SEARCH_WORDS.get(w["tone"]), SEARCH_WORDS.get(w["bass"])) if x)
+    # 声が強いと BPM は声の抑揚に引っ張られるので、速さの言葉で探さない
+    keys = ([] if f["voice"] >= VOICE_STRONG else ["speed"]) + ["mode", "tone", "bass"]
+    k = " ".join(x for x in (SEARCH_WORDS.get(w[key]) for key in keys) if x)
     return [k or "BGM"]
 
 
-# Gemini が無いとき、数値の言葉をフリー BGM のサイトのタグに近い検索語に直す
+# 数値の言葉をフリー BGM のサイトのタグに近い検索語に直す
 SEARCH_WORDS = {"ゆったり": "ゆったり", "中くらいの速さ": "ほのぼの", "速め": "アップテンポ", "とても速い": "疾走感",
-                "きらびやか・明るい音色": "キラキラ", "こもった・柔らかい音色": "落ち着いた", "低音が厚い": "ダンス"}
+                "きらびやか・明るい音色": "キラキラ", "こもった・柔らかい音色": "落ち着いた", "低音が厚い": "ダンス",
+                "長調らしい": "明るい", "短調らしい": "切ない"}
 
 
-def youtube_queries(desc: dict, f: dict, sources: dict, extra: list[str]) -> list[dict]:
+def youtube_queries(f: dict, sources: dict, extra: list[str]) -> list[dict]:
     """公式チャンネルの中の検索（検索語の言葉を 1 つずつ、3 語まで）と、YouTube 全体の検索 1 回。
     全体の検索は上げ直し・まとめが大半で、外した例として記録に残る。"""
-    kw = _keywords(desc, f, extra)
+    kw = _keywords(f, extra)
     terms = [w for w in kw[0].split() if w][:3] if kw and kw[0] else []
     out = [{"channel": c["id"], "label": f"{c['search_name']}の公式チャンネルの中で「{w}」", "query": w}
            for d in sources["distributors"] for c in d.get("youtube_channels", []) for w in terms]
@@ -560,8 +553,8 @@ def youtube_queries(desc: dict, f: dict, sources: dict, extra: list[str]) -> lis
     return out
 
 
-def site_queries(desc: dict, f: dict, sources: dict, extra: list[str]) -> list[str]:
-    return [f"site:{d['search_site']} {k}" for k in _keywords(desc, f, extra)
+def site_queries(f: dict, sources: dict, extra: list[str]) -> list[str]:
+    return [f"site:{d['search_site']} {k}" for k in _keywords(f, extra)
             for d in sources["distributors"] if d.get("search_site")]
 
 
@@ -700,72 +693,13 @@ def listen_audio(c: dict, d: dict, tmp: Path, name: str, fetch=polite_get, yt_au
     return None, (d.get("listen") or {}).get("note") or "配布元の規約上、試聴音源を自動では取らない"
 
 
-def make_clip(src: Path, out: Path, start: float, dur: float = CLIP_SEC) -> Path:
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, start):.2f}", "-t", f"{dur:.2f}", "-i", str(src),
-                        "-vn", "-ac", "1", "-ar", "22050", str(out)], capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
-    if r.returncode != 0 or not out.is_file():
-        raise RyousanError(f"聴き比べ用の切り出しを作れません: {r.stderr.decode('utf-8', 'replace').strip()[-160:]}")
-    return out
-
-
-def batches(items: list, size: int = MAX_AUDIO_PER_CALL - 1) -> list[list]:
-    return [items[i:i + size] for i in range(0, len(items), size)]
-
-
-def gemini_compare(agy: str, ref_clip: Path, clips: list[tuple[str, Path]], tmp: Path, runs: int = RUNS,
-                   runner=run_agy, workers: int = 3) -> dict[str, list[dict]]:
-    """候補を 4 つずつ参考と一緒に（1 回に 5 個まで）聞かせ、runs 回くり返す。{候補の id: [回ごとの答え]}。"""
-    jobs = []
-    for r in range(1, runs + 1):
-        for b, group in enumerate(batches(clips)):
-            folder = tmp / f"gemini_{r}_{b}"
-            folder.mkdir()
-            shutil.copy(ref_clip, folder / "ref.wav")
-            names = {}
-            for i, (cid, p) in enumerate(group, 1):
-                shutil.copy(p, folder / f"c{i}.wav")
-                names[f"c{i}.wav"] = cid
-            jobs.append((r, folder, names))
-
-    def one(job):
-        r, folder, names = job
-        text, why = runner(agy, folder, compare_prompt(list(names)))
-        got = parse_compare(text, list(names)) if text else {}
-        rows = []
-        for n, cid in names.items():
-            if n in got:
-                rows.append((cid, {"run": r, **got[n]}))
-            else:
-                rows.append((cid, {"run": r, "error": why or "答えが読めなかった"}))
-        return rows
-
-    out: dict[str, list[dict]] = {cid: [] for cid, _ in clips}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        for rows in ex.map(one, jobs):
-            for cid, row in rows:
-                out[cid].append(row)
-    for v in out.values():
-        v.sort(key=lambda x: x["run"])
-    return out
-
-
-def gemini_summary(rows: list[dict]) -> dict:
-    ok = [x["score"] for x in rows if "score" in x]
-    return {"runs": rows, "mean": round(_mean(ok), 1) if ok else None, "n": len(ok),
-            "spread": [min(ok), max(ok)] if ok else None}
-
-
 # --- 候補の並べ方 ---
 
-def rank(cands: list[dict], gemini_used: bool) -> list[dict]:
+def rank(cands: list[dict]) -> list[dict]:
+    """音色の近い順。聴き比べていない候補は後ろに置く。"""
     def key(c):
-        g = (c.get("gemini") or {}).get("mean")
-        num = (c.get("numeric") or {}).get("closeness")
-        if gemini_used and g is not None:
-            return (0, -g, -(num or 0))
-        if num is not None:
-            return (1, -num, 0)
-        return (2, 0, 0)
+        num = c.get("numeric")
+        return (0, -num["closeness"]) if num else (1, 0)
     return sorted(cands, key=key)
 
 
@@ -794,8 +728,7 @@ def record_path(key: str) -> Path:
 
 
 def similar(target: str, pages: list[str] | None = None, queries: list[str] | None = None, use_youtube: bool = True,
-            use_gemini: bool = True, runs: int = RUNS, *, ref_fetch=None, searcher=yt_search, info_getter=yt_info,
-            page_fetch=polite_get, yt_audio=ytdlp_audio, agy_check=agy_availability, agy_runner=run_agy,
+            *, ref_fetch=None, searcher=yt_search, info_getter=yt_info, page_fetch=polite_get, yt_audio=ytdlp_audio,
             today: str | None = None) -> dict:
     today = today or dt.date.today().isoformat()
     sources = bgm.load_sources()
@@ -825,27 +758,8 @@ def similar(target: str, pages: list[str] | None = None, queries: list[str] | No
         rec["words"] = words(f)
         rec["limits"] = limits(f, is_url)
 
-        agy, why = (None, "使わない指定（--no-gemini）")
-        if use_gemini:
-            agy, why = agy_check()
-            if agy and not is_url:
-                agy, why = None, "手元の mp4 は Gemini に送らない（公開前の動画の見込み）。YouTube の URL なら送る"
-        rec["gemini"] = {"used": bool(agy), "reason": why if not agy else None, "model": AGY_MODEL if agy else None,
-                         "runs": runs if agy else 0}
-        desc: dict = {}
-        ref_clip = make_clip(audio, tmp / "ref_clip.wav", 0.0, min(CLIP_SEC, f["duration_sec"]))
-        if agy:
-            folder = tmp / "describe"
-            folder.mkdir()
-            shutil.copy(ref_clip, folder / "ref.wav")
-            text, err = agy_runner(agy, folder, describe_prompt())
-            desc = parse_describe(text)
-            if err or not desc:
-                rec["notes"].append(f"Gemini の言葉の特徴は取れませんでした（{err or '答えが読めない'}）。数値の特徴だけで探します")
-        rec["description"] = desc
-
-        yq = youtube_queries(desc, f, sources, queries or [])
-        sq = site_queries(desc, f, sources, queries or [])
+        yq = youtube_queries(f, sources, queries or [])
+        sq = site_queries(f, sources, queries or [])
         rec["queries"] = {"youtube": [q["label"] for q in yq] if use_youtube else [], "site": sq}
 
         yt_c, site_c = [], []
@@ -919,11 +833,9 @@ def similar(target: str, pages: list[str] | None = None, queries: list[str] | No
                       + interleave([c for c in cands if c["source"] == "site" and not can_listen(c)],
                                    [c for c in cands if c["source"] == "youtube" and not can_listen(c)]))
 
-        clips = []
         tried = 0
         for i, c in enumerate(site_first):
             d = dists[c["distributor"]]
-            c["cid"] = f"k{i + 1}"
             c["terms"] = d["terms"]
             c["checked"] = d["checked"]
             c["distributor_name"] = d["name"]
@@ -944,24 +856,11 @@ def similar(target: str, pages: list[str] | None = None, queries: list[str] | No
             c["features"] = {k: v for k, v in cf.items() if k != "curve_db"}
             c["numeric"] = compare(f, cf)
             c["listen"] = {"done": True, "how": d["listen"]["how"]}
-            if agy and d.get("ai_listen"):
-                start = min(max(0.0, cf["duration_sec"] * 0.2), max(0.0, cf["duration_sec"] - CLIP_SEC))
-                clips.append((c["cid"], make_clip(src, tmp / f"clip{i + 1}.wav", start)))
-            elif agy:
-                c["gemini_skip"] = d.get("ai_note") or "配布元の規約で AI への読み込みを避ける"
-        if agy and clips:
-            got = gemini_compare(agy, ref_clip, clips, tmp, runs=runs, runner=agy_runner)
-            for c in site_first:
-                if c.get("cid") in got:
-                    c["gemini"] = gemini_summary(got[c["cid"]])
-        ranked = rank(site_first, bool(agy and clips))
+        ranked = rank(site_first)
         for i, c in enumerate(ranked, 1):
             c["no"] = i
         rec["candidates"] = ranked
         rec["top"] = [c["no"] for c in pick_top(ranked)]
-        rec["ranking"] = ("Gemini の聴き比べ（%d 回の平均）。Gemini に聞かせていない候補は後ろに数値の近さで並べる" % runs
-                          if agy and clips else
-                          "数値の近さだけ（" + ("Gemini に聞かせられる候補が無い" if agy else f"Gemini は使っていない: {why}") + "）")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     rec["temp_removed"] = not Path(tmpdir).exists()
@@ -980,7 +879,7 @@ def _fmt_features(f: dict, w: dict) -> list[str]:
                f"低音（150 Hz 未満の割合）: {f['low_db']:+.1f} dB・{w['bass']}")
     bu = "、".join(f"{b['t']:g} 秒で{b['band']}が +{b['rise_db']:g} dB" for b in f.get("build_up") or []) or "大きな変化は無い"
     out.append(f"盛り上がり: {bu} / 一番大きい 4 秒: {f['peak_sec']:g} 秒から（長さ {f['duration_sec']:g} 秒）")
-    out.append(f"声の強さ: {f['voice']:.2f}（{w['voice']}）")
+    out.append(f"調: {w['mode']} / 声の強さ: {f['voice']:.2f}（{w['voice']}）")
     return out
 
 
@@ -994,15 +893,6 @@ def print_similar(rec: dict, say=print) -> None:
     say("参考の BGM の特徴（数値。手元で測った）:")
     for ln in _fmt_features(rec["features"], rec["words"]):
         say(f"  {ln}")
-    g = rec["gemini"]
-    if g["used"] and rec.get("description"):
-        dsc = rec["description"]
-        say(f"参考の BGM の特徴（Gemini {g['model']} の言葉。粗い目安）:")
-        for k, label in DESCRIBE_ITEMS:
-            if dsc.get(k):
-                say(f"  {label}: {dsc[k]}")
-    elif not g["used"]:
-        say(f"参考の BGM の特徴（Gemini の言葉）: 使っていません（{g['reason']}）。数値だけで探して並べます")
     say("特徴の取り方の限界:")
     for ln in rec["limits"]:
         say(f"  - {ln}")
@@ -1022,7 +912,7 @@ def print_similar(rec: dict, say=print) -> None:
         say("候補: 見つかりませんでした（公式チャンネルの動画にも、渡したページにも、配布元にたどれる曲が無い）。"
             "検索語を変えて Claude がもう一度探し、曲のページを --page で渡して流し直す")
         return
-    say(f"順位の決め方: {rec['ranking']}")
+    say("順位の決め方: 音色の近さ（1 に近いほど近い。聴き比べていない候補は後ろ）")
     top = set(rec["top"])
     say(f"候補（{len(top)} 曲。全 {len(cands)} 曲のうち）:")
     for c in cands:
@@ -1049,18 +939,6 @@ def _print_cand(c: dict, say) -> None:
     if c.get("tags") or c.get("instruments") or c.get("about"):
         say("     配布元の説明: " + " / ".join(x for x in [", ".join(c.get("tags") or []), c.get("instruments") or "",
                                                        c.get("about") or ""] if x))
-    gm = c.get("gemini")
-    if gm:
-        sp = gm["spread"]
-        say(f"     Gemini の似ている度合い: 平均 {gm['mean']:g} / 10（{gm['n']} 回の答え。幅 {sp[0]:g}〜{sp[1]:g}）"
-            if gm["mean"] is not None else "     Gemini の似ている度合い: 答えが取れなかった")
-        for r in gm["runs"]:
-            if "score" in r:
-                say(f"       {r['run']} 回目: {r['score']:g} — 似: {r['like']} / 違: {r['unlike']}")
-            else:
-                say(f"       {r['run']} 回目: 失敗（{r['error']}）")
-    elif c.get("gemini_skip"):
-        say(f"     Gemini: 聞かせていない（{c['gemini_skip']}）")
     num = c.get("numeric")
     if num:
         parts = []
@@ -1069,13 +947,8 @@ def _print_cand(c: dict, say) -> None:
         parts.append(f"明るさ {num['brightness']['ref']:+.1f}→{num['brightness']['cand']:+.1f} dB")
         parts.append(f"低音 {num['low']['ref']:+.1f}→{num['low']['cand']:+.1f} dB")
         parts.append(f"音量 {num['loudness']['ref']:+.1f}→{num['loudness']['cand']:+.1f} dBFS")
-        say(f"     数値の比較: {' / '.join(parts)}（近さ {num['closeness']:.2f}）")
-        diffs = compare_words(num)
-        if gm and gm.get("runs"):
-            unl = [r["unlike"] for r in gm["runs"] if r.get("unlike")]
-            if unl:
-                diffs.append(f"Gemini: {unl[0]}")
-        say(f"     参考との違い: {'。'.join(diffs)}")
+        say(f"     数値の比較: {' / '.join(parts)}（音色の近さ {num['closeness']:.2f}）")
+        say(f"     参考との違い: {'。'.join(compare_words(num))}")
     else:
         say(f"     聴き比べ: していない（{c['listen']['reason']}）。数値の比較も無し。試聴は人が上の URL で")
         say("     参考との違い: 聴き比べていないので出せない（上の配布元の説明と試聴で人が確かめる）")
