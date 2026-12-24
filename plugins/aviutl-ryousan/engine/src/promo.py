@@ -235,7 +235,8 @@ def filled_lines(p: Plan | None) -> set[str]:
     return set(p.lines) if p else set()
 
 
-def apply(objects: list[Object], p: Plan | None, fps: float, scene_width: float) -> tuple[list[dict], list[str]]:
+def apply(objects: list[Object], p: Plan | None, fps: float, scene_width: float,
+          scene_height: float) -> tuple[list[dict], list[str]]:
     """親の告知の部品を替える（objects をその場で書き換える）。返すのは (部品ごとの記録, 注意)。画像・動画の拡大率は、
     親の素材の長い辺に合わせる。"""
     if p is None or not p.swaps:
@@ -249,8 +250,9 @@ def apply(objects: list[Object], p: Plan | None, fps: float, scene_width: float)
         rec = {"slot": w["slot"], "kind": w["kind"], "frame": w["frame"], "layer": w["layer"]}
         if w["kind"] == "text":
             rec.update(**{"from": media.text_of(o), "to": w["text"]})
+            before = o.effects[0].get("テキスト") or ""
             media.set_text(o, w["text"])
-            note = fit_caption(o, o.effects[0].get("テキスト"), scene_width)
+            note = fit_caption(o, o.effects[0].get("テキスト"), scene_width, scene_height, before)
             if note:
                 notes.append(f"告知の {w['slot']}（frame {w['frame']}）の{note}")
             recs.append(rec)

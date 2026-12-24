@@ -231,6 +231,8 @@ def build(script_path: Path, out: Path | None = None) -> Result:
     name = script.get("name") or script_path.stem
     checked, extra, pre_notes = None, {}, list(pr.notes)
     objects = doc.objects(p.scene)
+    scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
+    scene_height = float(doc.scenes()[p.scene].get("video.height") or 1080)
     tri_topics = []
     if fmt:
         rep = claims.enforce(claims.examine(script_path.resolve(), pr.said, claims.home_of_format(fmt)))
@@ -246,8 +248,7 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         blocked = contents.load().blocked if swaps else None
         swapped, more = trivia.apply(objects, fmt.data, swaps, ctx, pr.dom.uses("wiki_image"), blocked)
         pre_notes += more
-        scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
-        promo_recs, more = promo.apply(objects, pr.promo_plan, p.fps, scene_width)
+        promo_recs, more = promo.apply(objects, pr.promo_plan, p.fps, scene_width, scene_height)
         pre_notes += more
         if tri_topics or swapped:
             extra["trivia"] = {"topics": tri_topics, "images": swapped}
@@ -265,8 +266,6 @@ def build(script_path: Path, out: Path | None = None) -> Result:
         raise BuildError(f"親の声のレイヤーのキャラ {', '.join(missing)} の声が決まっていません"
                          "（pack.json か作業フォルダの voices.json の characters に書く）")
 
-    scene_width = float(doc.scenes()[p.scene].get("video.width") or 1920)
-    scene_height = float(doc.scenes()[p.scene].get("video.height") or 1080)
     rows, new_lengths, fit_notes = [], [], []
     for ln, e in zip(p.lines, entries):
         caps = _captions_for(ln.index, e, ln)
