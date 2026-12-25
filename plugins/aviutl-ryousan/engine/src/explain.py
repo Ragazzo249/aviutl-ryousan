@@ -9,19 +9,23 @@
   {"kind": "explain", "name": "…", "speaker": "<キャラ>", "size": [1920, 1080], "fps": 30, "style": {…省ける},
    "scenes": [{"type": "<場面の型>", "lines": [{"text": "<話す文>", "read": "<読み。省けば text>"}], …型ごとの項目…}]}
 
-場面の型: question（問いかけ）・term（用語の説明）・relation（関係図）・graph（線のグラフ）。
+場面の型: question（問いかけ）・term（用語の説明）・relation（関係図）・graph（線のグラフ）・bars（横の棒グラフ）・table（表）・
+chapter（章の頭）・map（衛星写真の地図。国境・国の色・地名・航路）・photo（落とした写真を全画面に）。
 出す時刻（at）は場面の中の行で書く。1 = 2 行目の頭（0 から数える）、1.5 = 2 行目の声の半ば。
-どの型にも notes（好きな所の文字）・views（視点の寄り引き。中心にする x・y と拡大率 zoom）を書ける。
+どの型にも title（上の見出し）・source（下の出典。どちらも寄っても動かない）・notes（好きな所の文字。"fixed": true で寄っても動かない）・views（視点の寄り引き。
+中心にする x・y と拡大率 zoom。map では lon・lat でも書ける）・from（始めの視点）を書ける。
 """
 from __future__ import annotations
 
 import argparse
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import aup2, config
+from PIL import Image
+
+from . import aup2, config, geo
 from . import figure as F
 from .errors import RyousanError
 from .voice import voices as resolve_voices
@@ -30,6 +34,8 @@ from .voice.synth import line_wav
 LINE_GAP, SCENE_GAP, LEAD, TAIL = 0.35, 0.7, 0.4, 1.2   # 行の間・場面の間・場面の頭の前置き・動画の終わりの余り（秒）
 VIEW_LAYER, FIRST_LAYER, VOICE_LAYER = 1, 2, 80         # 地は 0。視点（グループ制御）は、その下の図のレイヤーだけに効く
 VIEW_SEC = 1.2
+TITLE_LAYER, SOURCE_LAYER, HEAD_LAYER, NOTE_LAYER = 81, 82, 83, 84   # 視点の外に置く文字
+MAP_COLORS = {"赤": "ff6b70", "青": "6cc9f5"}                # 暗い地図の上で読める明るさ
 
 
 class ExplainError(RyousanError):
@@ -113,6 +119,11 @@ def graph(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
     x0, y0, w, h = s.get("area", [-520, 300, 1040, 600])   # 左下の角と、幅・高さ
     t = b.at(s.get("at"))
     out = [F.lines(st, [[(x0, y0 - h), (x0, y0), (x0 + w, y0)]], t, b.end, "薄", 3, 0.9)]
+    for v, label in s.get("y_ticks", []):
+        if v:
+            out.append(F.lines(replace(st, pale="d5cebf"), [[(x0, y0 - h * v), (x0 + w, y0 - h * v)]], t, b.end, "薄", 1.5, 0.9))
+        out.append(F.text(st, label, x0 - 18, y0 - h * v, 30, t, b.end, align="右寄せ[中]"))
+    out += [F.text(st, label, x0 + w * v, y0 + 32, 30, t, b.end) for v, label in s.get("x_ticks", [])]
     if s.get("y_label"):
         out.append(F.text(st, s["y_label"], x0, y0 - h - 40, 40, t, b.end))
     if s.get("x_label"):
@@ -121,7 +132,7 @@ def graph(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
         pts = [(x0 + w * x, y0 - h * y) for x, y in c["points"]]
         t = b.at(c.get("at"))
         sec = c.get("sec", 1.2)
-        out.append(F.lines(st, [F.curve(pts)], t, b.end, c.get("color"), 5, sec, dash=c.get("dash", 0)))
+        out.append(F.lines(st, [pts if c.get("straight") else F.curve(pts)], t, b.end, c.get("color"), 5, sec, dash=c.get("dash", 0)))
         if c.get("dot"):
             out.append(F.dot(st, *pts[0], 9, t, b.end))
         if c.get("label"):
@@ -130,20 +141,142 @@ def graph(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
     return out
 
 
-TYPES = {"question": question, "term": term, "relation": relation, "graph": graph}
+def chapter(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
+    """章の頭: 小さい番号と、題。"""
+    t = b.start + round(0.2 * b.fps)
+    return [F.text(st, s.get("no", ""), 0, -70, 36, t, b.end, "薄", fade=0.5), F.lines(st, [[(-60, -34), (60, -34)]], t, b.end, "薄", 2, 0.6),
+            F.text(st, _need(s, "head", where), 0, 30, s.get("size", 76), t + round(0.2 * b.fps), b.end, fade=0.6)]
+
+
+def bars(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
+    """横の棒グラフ: 名前は場面の頭から出し、棒と値を 1 本ずつ。長さは 0 からの割合。"""
+    rows = _need(s, "items", where)
+    top = float(s.get("max") or max(r["value"] for r in rows))
+    x0, w, step = s.get("left", -400), s.get("width", 900), s.get("step", min(110, 640 / len(rows)))
+    y = s.get("y", 30) - step * (len(rows) - 1) / 2
+    out = []
+    for k, r in enumerate(rows):
+        t, yy, x1 = b.at(r.get("at")), y + k * step, x0 + w * r["value"] / top
+        out += [F.text(st, r["text"], x0 - 24, yy, 40, b.at(0), b.end, align="右寄せ[中]"),
+                F.lines(st, [[(x0, yy), (x1, yy)]], t, b.end, r.get("color") or "薄", step * 0.5, 0.9, cap=0),
+                F.text(st, r.get("show", f"{r['value']:g}"), x1 + 20, yy, 40, t + round(0.5 * b.fps), b.end, r.get("color"), "左寄せ[中]")]
+    return out
+
+
+def table(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
+    """表: 上下と見出しの下に線を引き、行を 1 つずつ出す。"""
+    head, rows = _need(s, "columns", where), _need(s, "rows", where)
+    w, step, size = s.get("width", 1240), s.get("step", 84), s.get("size", 42)
+    if bad := next((r for r in rows if len(r["cells"]) != len(head)), None):
+        raise ExplainError(f"{where} の表の行 {bad['cells']} の数が、columns の {len(head)} と違います")
+    xs = [w * (k + 0.5) / len(head) - w / 2 for k in range(len(head))]
+    y = s.get("y", 20) - step * len(rows) / 2
+    t = b.at(s.get("at"))
+    rule = lambda yy, th: F.lines(st, [[(-w / 2, yy), (w / 2, yy)]], t, b.end, "薄", th, 0.7)
+    out = [rule(y - step / 2, 3), rule(y + step / 2, 1.5), rule(y + step * (len(rows) + 0.5), 3)]
+    out += [F.text(st, c, x, y, size * 0.8, t, b.end, "薄") for c, x in zip(head, xs)]
+    for k, r in enumerate(rows, 1):
+        t = b.at(r.get("at"))
+        out += [F.text(st, c, x, y + step * k, size, t, b.end, r.get("color")) for c, x in zip(r["cells"], xs)]
+    return out
+
+
+def _place(s: dict, lon: float, lat: float) -> tuple[float, float]:
+    """緯度経度を、画面の真ん中を 0 とする座標にする。"""
+    (w, so, e, n), (width, height) = s["_map"]["box"], s["_map"]["size"]
+    return (lon - w) / (e - w) * width - width / 2, (n - lat) / (n - so) * height - height / 2
+
+
+def map_scene(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
+    """地図: 衛星写真に、国境・国の色・航路・地名を重ねる。画像は prepare が用意する。"""
+    m = s["_map"]
+    out = [F.image(m["base"], 0, 0, m["zoom"], b.start, b.end)]
+    out += [F.image(p, 0, 0, m["zoom"], b.at(f.get("at")), b.end, 0.5) for f, p in zip(s.get("fills", []), m["fills"])]
+    if m["lines"]:
+        out.append(F.image(m["lines"], 0, 0, m["zoom"], b.start, b.end))
+    for r in s.get("routes", []):
+        pts = [_place(s, *p) for p in r["points"]]
+        out.append(F.lines(st, [pts if r.get("straight") else F.curve(pts, 8)], b.at(r.get("at")), b.end, r.get("color", "赤"), r.get("width", 5),
+                           r.get("sec", 2.5), head=r.get("head", 0), dash=r.get("dash", 0)))
+    for p in s.get("points", []):
+        x, y = _place(s, p["lon"], p["lat"])
+        dx, dy = p.get("by", [0, -34])
+        t = b.at(p.get("at"))
+        if p.get("r", 7):
+            out.append(F.dot(st, x, y, p.get("r", 7), t, b.end, p.get("color")))
+        if math.hypot(dx, dy) > 60:
+            k = 14 / math.hypot(dx, dy)
+            out.append(F.lines(st, [[(x + dx * k, y + dy * k), (x + dx, y + dy)]], t, b.end, p.get("color"), 2, 0.4))
+            dx, dy = (dx + math.copysign(12, dx), dy) if abs(dx) > 40 else (dx, dy + math.copysign(28, dy))
+        side = "左寄せ[中]" if dx > 40 else "右寄せ[中]" if dx < -40 else "中央揃え[中]"
+        out.append(F.text(st, _need(p, "text", where), x + dx, y + dy, p.get("size", 38), t + 4, b.end, p.get("color"), side, edge=True))
+    return out
+
+
+def photo(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
+    """写真: 画面いっぱいに切り抜いて置く。"""
+    path = Path(_need(s, "file", where))
+    path = path if path.is_absolute() else config.workspace_dir() / path
+    if not path.is_file():
+        raise ExplainError(f"{where} の写真が見つかりません: {path}")
+    with Image.open(path) as im:
+        zoom = max(s["_size"][0] / im.width, s["_size"][1] / im.height) * 100
+    return [F.image(path.resolve(), 0, 0, zoom, b.start, b.end)]
+
+
+TYPES = {"question": question, "term": term, "relation": relation, "graph": graph, "chapter": chapter, "bars": bars, "table": table,
+         "map": map_scene, "photo": photo}
+DARK = ("map", "photo")
+
+
+def prepare(script: dict) -> None:
+    """地図の画像を用意して、場面の _map に書く。前に取ったものがあれば使う。"""
+    width, height = script.get("size", [1920, 1080])
+    k = min(2, 3840 / max(width, height))                 # 寄ってもぼやけないように、倍の大きさで取る
+    size = (round(width * k), round(height * k))
+    for n, s in enumerate(script["scenes"], 1):
+        if s.get("type") != "map":
+            continue
+        box = geo.parse_bbox(",".join(str(v) for v in _need(s, "bbox", f"{n} つ目の場面")))
+        base, fitted = geo.map_image(box, size, s.get("layer", "day"), s.get("date"), reuse=True)
+        colors = {**F.Style().colors, **MAP_COLORS}
+        fills = [geo.borders_image(box, size, width=0, fill=[f"{f['id']}={colors.get(f.get('color', '赤'), f.get('color', '赤'))}@{f.get('op', 45)}"],
+                                   view=s.get("view", "jpn"), reuse=True)[0] for f in s.get("fills", [])]
+        lines = geo.borders_image(box, size, width=s.get("borders", 1.5) * k, view=s.get("view", "jpn"), reuse=True)[0] if s.get("borders", 1.5) else None
+        s["_map"] = {"base": geo.toned(base, s.get("light", 0.62), s.get("color", 0.55)).resolve(), "lines": lines and lines.resolve(),
+                     "fills": [p.resolve() for p in fills], "box": fitted, "size": (width, height), "zoom": 100 / k}
+
+
+def _aim(s: dict, v: dict) -> tuple[float, float, float]:
+    x, y = _place(s, v["lon"], v["lat"]) if "lon" in v else (v.get("x", 0), v.get("y", 0))
+    zoom = float(v.get("zoom", 100))
+    if s["type"] in DARK:                                  # 画像の外の地が見えない所で止める
+        rx, ry = (max(0.0, d / 2 * (1 - 100 / zoom)) for d in s["_size"])
+        x, y = min(max(x, -rx), rx), min(max(y, -ry), ry)
+    return float(x), float(y), zoom
 
 
 def _common(s: dict, b: Beat, st: F.Style) -> list[F.Item]:
-    out = [F.text(st, n["text"], n["x"], n["y"], n.get("size", 44), b.at(n.get("at")), b.end, n.get("color")) for n in s.get("notes", [])]
+    dark = s["type"] in DARK
+    out = [F.text(st, n["text"], n["x"], n["y"], n.get("size", 44), b.at(n.get("at")), b.end, n.get("color"), edge=dark) for n in s.get("notes", [])]
+    for k, (it, n) in enumerate(zip(out, s.get("notes", []))):
+        if n.get("fixed"):
+            it.layer = NOTE_LAYER + k
+    fixed = [(TITLE_LAYER, s.get("title") if s["type"] != "question" else None, -455, 46, b.start), (SOURCE_LAYER, s.get("source"), 505, 24, b.start),
+             (HEAD_LAYER, s.get("headline"), 0, 84, b.at(s.get("headline_at")))]
+    for layer, words, y, size, t in fixed:
+        if words:
+            out.append(F.text(st, words, 0, y, size, t, b.end, "薄" if layer == SOURCE_LAYER else None, edge=dark))
+            out[-1].layer = layer
     for r in s.get("rules", []):   # 好きな所の線
         out.append(F.lines(st, [[tuple(p) for p in r["points"]]], b.at(r.get("at")), b.end, r.get("color"), r.get("width", 4), 0.5,
                            head=r.get("head", 0), dash=r.get("dash", 0)))
     moves = []
     for v in s.get("views", []):
         a = b.at(v.get("at"))
-        moves.append((a, min(b.end, a + round(v.get("sec", VIEW_SEC) * b.fps)), v.get("x", 0), v.get("y", 0), v.get("zoom", 100)))
-    if moves:
-        out.append(F.view(moves, b.start, b.end, VOICE_LAYER - FIRST_LAYER))
+        moves.append((a, min(b.end, a + round(v.get("sec", VIEW_SEC) * b.fps)), *_aim(s, v)))
+    if moves or s.get("from"):
+        out.append(F.view(moves, b.start, b.end, VOICE_LAYER - FIRST_LAYER, _aim(s, s.get("from") or {})))
         out[-1].layer = VIEW_LAYER
     return out
 
@@ -189,7 +322,9 @@ def compose(script: dict, wavs: list[list[tuple[Path, float]]]) -> tuple[aup2.Do
         last = n == len(wavs)
         now = t + round(((TAIL if last else SCENE_GAP) - LINE_GAP) * fps)
         beat = Beat(spans, start, now - 1, fps)
-        items += TYPES[s["type"]](s, beat, st, where) + _common(s, beat, st)
+        s["_size"] = (width, height)
+        tone = replace(st, ink="ffffff", pale="cfd3d6", colors={**st.colors, **MAP_COLORS}) if s["type"] in DARK else st
+        items += TYPES[s["type"]](s, beat, tone, where) + _common(s, beat, tone)
     items.insert(0, F.Item(0, now - 1, [
         ("図形", {"図形の種類": "背景", "サイズ": "100", "縦横比": "0.00", "ライン幅": "4000", "色": st.back, "角を丸くする": "0"}),
         ("標準描画", dict(F.DRAW))], layer=0, name="地"))
@@ -222,8 +357,10 @@ def build(path: Path, out: Path | None = None, speaker: str | None = None) -> tu
     vs = resolve_voices(config.packs(), config.local_voices(ws))
     if script["speaker"] not in vs:
         raise ExplainError(f"{script['speaker']} の声が決まっていません（pack.json か作業フォルダの voices.json の characters に書く）")
+    _need(script, "scenes", "台本")
+    prepare(script)
     wavs = []
-    for n, s in enumerate(_need(script, "scenes", "台本"), 1):
+    for n, s in enumerate(script["scenes"], 1):
         wavs.append([line_wav(vs[script["speaker"]], ln.get("read") or _need(ln, "text", f"{n} つ目の場面の行"), ws / "voices")[:2]
                      for ln in _need(s, "lines", f"{n} つ目の場面")])
     doc, rows = compose(script, wavs)

@@ -35,7 +35,8 @@ CPUS_PER_WORKER = 4
 GB_PER_WORKER = 2.5
 KEEP_FREE_GB = 2.0
 # 何も書かないと ffmpeg は BT.601 で変換し、HD の動画を BT.709 とみなす再生側で色がずれる（赤 e4555a が f06257 になる。決定 P42）
-COLOR_ARGS = ("-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+COLOR_ARGS = ("-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+              "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",      # PNG の sRGB の印が残ると、上の -color_trc が効かない
               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
 
 

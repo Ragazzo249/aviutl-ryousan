@@ -92,3 +92,70 @@ def test_build_refuses_a_short_script(tmp_path, monkeypatch, capsys):
     p.write_text('{"format": "x", "lines": []}', encoding="utf-8")
     assert E.main([str(p)]) == 1
     assert "解説動画の台本ではありません" in capsys.readouterr().err
+
+
+def _map(**k):
+    s = _script(type="map", bbox=[-10, -10, 10, 10], **k)
+    s["scenes"][0]["_map"] = {"base": Path("C:/m/a.jpg"), "lines": Path("C:/m/b.png"), "fills": [Path("C:/m/c.png") for _ in k.get("fills", [])],
+                              "box": (-20, -10, 20, 10), "size": (1920, 1080), "zoom": 50}
+    return s
+
+
+def _objs(doc, kind):
+    return [o for o in doc.objects(0) if o.kind == kind]
+
+
+def test_map_puts_places_by_longitude_and_latitude():
+    doc, rows = _compose(_map(fills=[{"id": "AAA", "at": 1}], points=[{"lon": 10, "lat": 5, "text": "港", "by": [0, 0]}],
+                              routes=[{"points": [[-20, 10], [20, -10]], "straight": True}]))
+    port = next(o for o in _objs(doc, "テキスト") if o.effects[0].get("テキスト") == "港")
+    assert (float(port.effects[1].get("X")), float(port.effects[1].get("Y"))) == (480, -270)
+    assert port.effects[0].get("文字装飾") == "縁取り文字" and port.effects[0].get("文字色") == "ffffff"
+    base, fill, lines = sorted(_objs(doc, "画像ファイル"), key=lambda o: o.layer)      # 国の色は衛星写真の上、国境線の下
+    assert [Path(o.effects[0].get("ファイル")).name for o in (base, fill, lines)] == ["a.jpg", "c.png", "b.png"]
+    assert base.start == 0 and fill.start == round(rows[1]["start"] * 30) and base.effects[1].get("拡大率") == "50.000"
+    assert any("{-960.0,-540.0,960.0,540.0}" in o.effects[2].get("スクリプト") for o in _objs(doc, "図形") if len(o.effects) > 2 and o.effects[2].get("スクリプト"))
+
+
+def test_map_view_stops_at_the_edge_and_keeps_the_source_still():
+    doc, _ = _compose(_map(views=[{"at": 0, "lon": 20, "lat": 10, "zoom": 200}], source="出典: x", title="見出し",
+                           notes=[{"text": "年表", "x": 0, "y": 0, "fixed": True}]))
+    [v] = _objs(doc, "グループ制御")
+    assert float(v.effects[0].get("X").split(",")[-3]) == -960 and float(v.effects[0].get("Y").split(",")[-3]) == 540
+    top = v.layer + int(v.effects[0].get("対象レイヤー数"))
+    still = {o.effects[0].get("テキスト"): o.layer for o in _objs(doc, "テキスト")}
+    assert set(still) == {"出典: x", "見出し", "年表"} and min(still.values()) > top and len(set(still.values())) == 3
+
+
+def test_bars_are_in_proportion_and_do_not_stick_out():
+    doc, _ = _compose(_script(type="bars", title="", items=[{"text": "a", "value": 100}, {"text": "b", "value": 25, "at": 1}], width=800, left=-400))
+    lua = [o.effects[2].get("スクリプト") for o in _objs(doc, "図形") if len(o.effects) > 2 and o.effects[2].get("スクリプト")]
+    ends = sorted(float(re.search(r"local S=\{\{([-\d.,]+)\}\}", x)[1].split(",")[2]) for x in lua)
+    assert ends == [-200, 400] and all("local CAP=0\\n" in x or "local CAP=0\n" in x for x in lua)
+
+
+def test_table_rows_must_match_the_columns():
+    row = {"type": "table", "title": "", "columns": ["国", "割合"]}
+    doc, rows = _compose(_script(**row, rows=[{"cells": ["A", "1%"], "at": 1}]))
+    cell = next(o for o in _objs(doc, "テキスト") if o.effects[0].get("テキスト") == "1%")
+    assert cell.start == round(rows[1]["start"] * 30)
+    with pytest.raises(E.ExplainError, match="columns の 2 と違います"):
+        _compose(_script(**row, rows=[{"cells": ["A"]}]))
+
+
+def test_photo_covers_the_screen(tmp_path):
+    from PIL import Image
+    p = tmp_path / "p.png"
+    Image.new("RGB", (1000, 1000)).save(p)
+    doc, _ = _compose(_script(type="photo", title="", file=str(p)))
+    [o] = _objs(doc, "画像ファイル")
+    assert o.effects[1].get("拡大率") == "192.000"
+    with pytest.raises(E.ExplainError, match="写真が見つかりません"):
+        _compose(_script(type="photo", title="", file=str(tmp_path / "none.jpg")))
+
+
+def test_bar_names_are_shown_from_the_start():
+    # 棒が後の文で出る場面でも、画面が空のまま声だけにならない
+    doc, rows = _compose(_script(type="bars", title="", items=[{"text": "名", "value": 1, "at": 1}]))
+    name = next(o for o in _objs(doc, "テキスト") if o.effects[0].get("テキスト") == "名")
+    assert name.start == round(rows[0]["start"] * 30) and rows[1]["start"] > rows[0]["start"]

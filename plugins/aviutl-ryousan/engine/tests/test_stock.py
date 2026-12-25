@@ -309,6 +309,24 @@ def test_西経で始まる範囲も受け取る(env, monkeypatch, capsys):
     assert "ZZZ は、この範囲にありません" in capsys.readouterr().err
 
 
+def test_台本の地図は一度だけ取り表記を引き継ぐ(env, monkeypatch):
+    from src import explain
+    noisy = io.BytesIO()
+    Image.effect_noise((384, 216), 60).convert("RGB").save(noisy, "JPEG")
+    net = Net({"https://gibs.earthdata.nasa.gov/": noisy.getvalue(), geo.NE: world()})
+    make = api.Http
+    monkeypatch.setattr(api, "Http", lambda: make(net))
+    script = lambda: {"size": [192, 108], "scenes": [{"type": "map", "bbox": [-10, -10, 10, 10], "fills": [{"id": "AAA"}]}, {"type": "term"}]}
+    first, again = script(), script()
+    explain.prepare(first)
+    monkeypatch.setattr(api, "Http", lambda: pytest.fail("同じ地図を取り直した"))
+    explain.prepare(again)
+    m = first["scenes"][0]["_map"]
+    assert m == again["scenes"][0]["_map"] and m["zoom"] == 50 and "_map" not in first["scenes"][1]
+    assert stock.record_for(m["base"])["credit"] == geo.GIBS_CREDIT and stock.record_for(m["base"])["credit_required"]
+    assert all(p.is_file() for p in (m["base"], m["lines"], *m["fills"]))
+
+
 def test_統計を国ごとに並べて表記を出す(env, monkeypatch, capsys):
     row = lambda c, y, v: {"country": {"id": c[:2], "value": c}, "countryiso3code": c, "date": y, "value": v}
     net = Net({"https://api.worldbank.org/v2/indicator/NY.GDP.MKTP.CD": [[{"pages": 1}, [{"name": "GDP (current US$)", "source": {"value": "WDI"}, "sourceOrganization": "OECD"}]]],

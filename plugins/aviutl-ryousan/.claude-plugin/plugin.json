@@ -1,7 +1,7 @@
 {
   "name": "aviutl-ryousan",
   "displayName": "AviUtl2 ショート量産",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "手で仕上げた AviUtl ExEdit2 の親 .aup2 から台詞と声を差し替えてショートを量産する（Windows・AviUtl ExEdit2 が必要）",
   "author": { "name": "Ragazzo249" },
   "repository": "https://github.com/Ragazzo249/aviutl-ryousan",

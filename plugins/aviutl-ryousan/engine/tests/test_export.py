@@ -302,6 +302,9 @@ def test_colors_survive_as_bt709(tmp_path):
     p = export.encoder(t, out, "ffmpeg")
     p.communicate(b.getvalue() * 3)
     assert p.returncode == 0
+    tags = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_space,color_transfer,color_primaries", "-of", "csv=p=0", str(out)],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert tags == "bt709,bt709,bt709"
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-frames:v", "1", "-vf",
                           "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", "-"],
                          capture_output=True, check=True).stdout

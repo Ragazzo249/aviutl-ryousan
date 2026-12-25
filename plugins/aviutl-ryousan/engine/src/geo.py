@@ -10,7 +10,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 
 from . import config, stock_api as api
 from .errors import RyousanError
@@ -74,20 +74,22 @@ def _stock():
     return stock
 
 
-def cmd_map(a) -> int:
+def map_image(asked, size, name: str = "day", day: str | None = None, reuse: bool = False) -> tuple[Path, tuple]:
+    """衛星写真を取って (画像, 実際の範囲)。reuse なら、前に取った同じ画像を使う。"""
     st = _stock()
-    asked, size = parse_bbox(a.bbox), parse_size(a.size)
     box = fit(asked, size)
-    layer, date = LAYERS.get(a.layer, (a.layer, ""))
-    if a.date:
+    layer, date = LAYERS.get(name, (name, ""))
+    if day:
         try:
-            date = dt.date.fromisoformat(a.date).isoformat()
+            date = dt.date.fromisoformat(day).isoformat()
         except ValueError:
             raise RyousanError("--date は 2024-05-01 の形で書いてください") from None
     url = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?" + urllib.parse.urlencode(
         {"SERVICE": "WMS", "REQUEST": "GetMap", "VERSION": "1.1.1", "LAYERS": layer, "STYLES": "", "FORMAT": "image/jpeg", "SRS": "EPSG:4326",
          "BBOX": ",".join(f"{v:.6f}" for v in box), "WIDTH": size[0], "HEIGHT": size[1], **({"TIME": date} if date else {})})
-    p = st.stock_dir() / "map" / f"{st.slug(a.layer, 60)}{'_' + date if a.date else ''}_{_tag(asked)}_{size[0]}x{size[1]}.jpg"
+    p = st.stock_dir() / "map" / f"{st.slug(name, 60)}{'_' + date if day else ''}_{_tag(asked)}_{size[0]}x{size[1]}.jpg"
+    if reuse and p.is_file() and st.record_for(p):
+        return p, box
     api.Http().download(url, p, st.IMAGE_LIMIT)
     try:
         with Image.open(p) as im:
@@ -102,6 +104,12 @@ def cmd_map(a) -> int:
     st.record({"path": st.rel(p), "service": "gibs", "id": layer, "kind": "image", "title": layer, "author": "NASA", "license": "NASA の素材",
                "page": "https://www.earthdata.nasa.gov/gibs", "bbox": [round(v, 4) for v in box], "width": size[0], "height": size[1], "date": date,
                "notes": [], "credit": GIBS_CREDIT, "credit_required": True, "credit_links": [], "got": dt.date.today().isoformat()})
+    return p, box
+
+
+def cmd_map(a) -> int:
+    size = parse_size(a.size)
+    p, box = map_image(parse_bbox(a.bbox), size, a.layer, a.date)
     print(f"{p}（{size[0]}×{size[1]}）\n範囲: {', '.join(f'{v:.2f}' for v in box)}（西, 南, 東, 北）\n表記（必須）: {GIBS_CREDIT}")
     return 0
 
@@ -198,26 +206,33 @@ def parse_fill(specs: list[str]) -> dict:
     return out
 
 
-def cmd_borders(a) -> int:
-    st = _stock()
-    asked, size, fills = parse_bbox(a.bbox), parse_size(a.size), parse_fill(a.fill)
+def borders_image(asked, size, line: str = "ffffff", width: float = 2, fill: list[str] = (), view: str = "jpn", reuse: bool = False):
+    """国境線の透過 PNG を描いて (画像, 実際の範囲, 国の並び)。reuse で前の画像を使ったときの国の並びは空。"""
+    st, fills = _stock(), parse_fill(fill)
     box = fit(asked, size)
-    rows = shapes(api.Http().json(NE + VIEWS[a.view], max_age=NE_KEEP_SEC), box, size)
+    opt = "_".join([line, f"{width:g}", *sorted(s.replace("=", "").replace("@", "a") for s in fill)])
+    p = st.stock_dir() / "map" / f"borders_{view}_{_tag(asked)}_{size[0]}x{size[1]}_{st.slug(opt, 60)}.png"
+    if reuse and p.is_file() and st.record_for(p):
+        return p, box, []
+    rows = shapes(api.Http().json(NE + VIEWS[view], max_age=NE_KEEP_SEC), box, size)
     if gone := [k for k in fills if k not in {r["id"] for r in rows}]:
         raise RyousanError(f"{', '.join(gone)} は、この範囲にありません（ある国: {', '.join(sorted(r['id'] for r in rows))}）")
-    opt = "_".join([a.line, f"{a.width:g}", *sorted(s.replace("=", "").replace("@", "a") for s in a.fill)])
-    p = st.stock_dir() / "map" / f"borders_{a.view}_{_tag(asked)}_{size[0]}x{size[1]}_{st.slug(opt, 60)}.png"
     p.parent.mkdir(parents=True, exist_ok=True)
-    draw(rows, size, a.line, a.width, fills).save(p)
+    draw(rows, size, line, width, fills).save(p)
     # 点は AviUtl2 の座標（画面の真ん中が 0）で書く
     cx, cy = size[0] / 2, size[1] / 2
     config.save_json(p.with_suffix(".json"), {
-        "bbox": [round(v, 4) for v in box], "size": list(size), "view": a.view, "source": NE + VIEWS[a.view],
+        "bbox": [round(v, 4) for v in box], "size": list(size), "view": view, "source": NE + VIEWS[view],
         "countries": [{**c, "polygons": [[[[round(x - cx, 1), round(y - cy, 1)] for x, y in r] for r in poly] for poly in c["polygons"]]} for c in rows]})
-    st.record({"path": st.rel(p), "service": "naturalearth", "id": VIEWS[a.view], "kind": "image", "title": "国境線", "author": "Natural Earth",
+    st.record({"path": st.rel(p), "service": "naturalearth", "id": VIEWS[view], "kind": "image", "title": "国境線", "author": "Natural Earth",
                "license": "Public domain", "page": "https://www.naturalearthdata.com/", "bbox": [round(v, 4) for v in box], "width": size[0],
                "height": size[1], "notes": [], "credit": "国境線: Made with Natural Earth", "credit_required": False, "credit_links": [],
                "got": dt.date.today().isoformat()})
+    return p, box, rows
+
+
+def cmd_borders(a) -> int:
+    p, box, rows = borders_image(parse_bbox(a.bbox), parse_size(a.size), a.line, a.width, a.fill, a.view)
     print(f"{p}\n点の並び: {p.with_suffix('.json')}\n範囲: {', '.join(f'{v:.2f}' for v in box)}（西, 南, 東, 北）")
     print(f"国: {'・'.join(f'''{r['name']}（{r['id']}）''' for r in rows)}\n表記（任意）: 国境線: Made with Natural Earth")
     print("注意: 国境は Natural Earth の描き方。争いのある所は、出す前に目で確かめる")
@@ -270,6 +285,18 @@ def cmd_data(a) -> int:
                                        for s in series.values()) + " |")
     print(f"\n記録: {p}\n元の出どころ: {api.plain(info.get('sourceOrganization'))[:300]}\n表記（必須。説明欄に自分で足す）: {credit} {page}")
     return 0
+
+
+def toned(p: Path, light: float, color: float) -> Path:
+    """文字を載せる地図のために、暗く・色を薄くした写し。表記は元の画像と同じものを引き継ぐ。"""
+    st = _stock()
+    out = p.with_name(f"{p.stem}_l{round(light * 100)}c{round(color * 100)}.jpg")
+    if not out.is_file():
+        with Image.open(p) as im:
+            ImageEnhance.Brightness(ImageEnhance.Color(im.convert("RGB")).enhance(color)).enhance(light).save(out, quality=93)
+    if not st.record_for(out):
+        st.record({**st.record_for(p), "path": st.rel(out)})
+    return out
 
 
 def add_commands(sub) -> None:

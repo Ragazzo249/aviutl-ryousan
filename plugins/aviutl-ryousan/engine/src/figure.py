@@ -23,6 +23,7 @@ local D=%(sec)g
 local HEAD=%(head)g
 local DASH=%(dash)g
 local OUT=%(out)g
+local CAP=%(cap)g
 local a=math.min(1,math.max(0,(obj.totaltime-obj.time)/OUT))
 local R=math.floor(C/65536)/255*a
 local G=math.floor(C/256)%%256/255*a
@@ -63,9 +64,9 @@ for i=1,#S do
           s=s+DASH*2
         end
       elseif stop>0 then
-        local h=W/2
+        local h=CAP
         if HEAD>0 and k==n then h=0 end
-        quad(x0-ux*W/2-px,y0-uy*W/2-py,x0+ux*(stop+h)-px,y0+uy*(stop+h)-py,x0+ux*(stop+h)+px,y0+uy*(stop+h)+py,x0-ux*W/2+px,y0-uy*W/2+py)
+        quad(x0-ux*CAP-px,y0-uy*CAP-py,x0+ux*(stop+h)-px,y0+uy*(stop+h)-py,x0+ux*(stop+h)+px,y0+uy*(stop+h)+py,x0-ux*CAP+px,y0-uy*CAP+py)
       end
       if HEAD>0 and (rest<=l or k==n) and rest>1 then
         local x,y=x0+ux*e,y0+uy*e
@@ -125,8 +126,8 @@ def curve(points: list[tuple[float, float]], per: int = 14) -> list[tuple[float,
 
 
 def text(style: Style, s: str, x: float, y: float, size: float, start: int, end: int, color: str | None = None,
-         align: str = "中央揃え[中]", fade: float = FADE_IN) -> Item:
-    """文字。「*…*」は赤、「_…_」は青。"""
+         align: str = "中央揃え[中]", fade: float = FADE_IN, edge: bool = False) -> Item:
+    """文字。「*…*」は赤、「_…_」は青。edge は縁取り（地図や写真の上で読めるように）。"""
     out, tone = "", None
     for ch in s:
         if ch in "*_" and (tone is None or tone == ch):
@@ -136,7 +137,7 @@ def text(style: Style, s: str, x: float, y: float, size: float, start: int, end:
             out += ch
     return Item(start, end, [
         ("テキスト", {"サイズ": f"{size:.2f}", "字間": "0.00", "行間": "0.00", "表示速度": "0.00", "フォント": style.font,
-                      "文字色": style.color(color), "影・縁色": "000000", "文字装飾": "標準文字", "文字揃え": align, "B": "0", "I": "0",
+                      "文字色": style.color(color), "影・縁色": "000000", "文字装飾": "縁取り文字" if edge else "標準文字", "文字揃え": align, "B": "0", "I": "0",
                       "テキスト": encode_text(out), "文字毎に個別オブジェクト": "0", "自動スクロール": "0", "移動座標上に表示": "0",
                       "オブジェクトの長さを自動調節": "0"}),
         ("標準描画", {**DRAW, "X": f"{x:.2f}", "Y": f"{y:.2f}"}),
@@ -144,11 +145,11 @@ def text(style: Style, s: str, x: float, y: float, size: float, start: int, end:
 
 
 def lines(style: Style, polylines: list[list[tuple[float, float]]], start: int, end: int, color: str | None = None,
-          width: float = 3, sec: float = 0.6, head: float = 0, dash: float = 0) -> Item:
-    """頭から伸びる線。head は矢印の先の長さ、dash は点線の長さ。"""
+          width: float = 3, sec: float = 0.6, head: float = 0, dash: float = 0, cap: float | None = None) -> Item:
+    """頭から伸びる線。head は矢印の先の長さ、dash は点線の長さ、cap は両端のはみ出し（省けば太さの半分。棒グラフは 0）。"""
     body = ",".join("{" + ",".join(f"{v:.1f}" for p in pl for v in p) + "}" for pl in polylines)
     lua = LINE_LUA % {"lines": body, "width": width, "color": style.color(color), "sec": sec, "head": head, "dash": dash,
-                      "out": FADE_OUT}
+                      "out": FADE_OUT, "cap": width / 2 if cap is None else cap}
     return Item(start, end, [
         ("図形", {"図形の種類": "四角形", "サイズ": "1", "縦横比": "0.00", "ライン幅": "4000", "色": "ffffff", "角を丸くする": "0"}),
         ("標準描画", dict(DRAW)), ("スクリプト制御", {"スクリプト": encode_text(lua)})])
@@ -166,10 +167,18 @@ def dot(style: Style, x: float, y: float, r: float, start: int, end: int, color:
         ("フェード", {"イン": "0.20", "アウト": f"{FADE_OUT:.2f}"})])
 
 
-def view(moves: list[tuple[int, int, float, float, float]], start: int, end: int, layers: int) -> Item:
-    """視点。moves は (始めのコマ, 終わりのコマ, 中心にする x, y, 拡大率)。始めは全体（0, 0, 100）。なめらかに動かすため、
+def image(path, x: float, y: float, zoom: float, start: int, end: int, fade: float = 0) -> Item:
+    return Item(start, end, [
+        ("画像ファイル", {"ファイル": str(path), "表示番号": "0,0,再生範囲,0", "再生速度": "100.00", "ループ再生": "0", "連番ファイル": "0"}),
+        ("標準描画", {**DRAW, "X": f"{x:.2f}", "Y": f"{y:.2f}", "拡大率": f"{zoom:.3f}"}),
+        ("フェード", {"イン": f"{fade:.2f}", "アウト": "0.00"})])
+
+
+def view(moves: list[tuple[int, int, float, float, float]], start: int, end: int, layers: int,
+         first: tuple[float, float, float] = (0.0, 0.0, 100.0)) -> Item:
+    """視点。moves は (始めのコマ, 終わりのコマ, 中心にする x, y, 拡大率)。始めは first（省けば全体）。なめらかに動かすため、
     動く間は 2 コマごとに中間点を打つ（AviUtl2 の標準の動き方には加減速が無い）。"""
-    keys, now = [(start, 0.0, 0.0, 100.0)], (0.0, 0.0, 100.0)
+    keys, now = [(start, *first)], first
     for a, b, x, y, z in moves:
         n = max(1, (b - a) // 2)
         for k in range(n + 1):
