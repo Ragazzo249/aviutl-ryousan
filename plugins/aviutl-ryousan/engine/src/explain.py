@@ -7,12 +7,15 @@
 
 台本:
   {"kind": "explain", "name": "…", "speaker": "<キャラ>", "size": [1920, 1080], "fps": 30, "style": {…省ける},
-   "scenes": [{"type": "<場面の型>", "lines": [{"text": "<話す文>", "read": "<読み。省けば text>"}], …型ごとの項目…}]}
+   "sources": {"<id>": {"text": "<出典の名前>", "url": "…", "kind": "一次" か "報道" など, "quote": "<元の文>", "checked": "<確かめた日>"}},
+   "description": "<概要欄の頭の文>",
+   "scenes": [{"type": "<場面の型>", "lines": [{"text": "<話す文>", "read": "<読み。省けば text>", "src": "<sources の id>"}], …型ごとの項目…}]}
+src は id の並びでもよく、事実の数字ではない文は false。src・description は src.explain_check が使う。
 
 場面の型: question（問いかけ）・term（用語の説明）・relation（関係図）・graph（線のグラフ）・bars（横の棒グラフ）・table（表）・
-chapter（章の頭）・map（衛星写真の地図。国境・国の色・地名・航路）・photo（落とした写真を全画面に）。
+chapter（章の頭）・map（衛星写真の地図。国境・国の色・地名・航路）・photo（落とした写真を全画面に。focus で切り抜く所を選ぶ）。
 出す時刻（at）は場面の中の行で書く。1 = 2 行目の頭（0 から数える）、1.5 = 2 行目の声の半ば。
-どの型にも title（上の見出し）・source（下の出典。どちらも寄っても動かない）・notes（好きな所の文字。"fixed": true で寄っても動かない）・views（視点の寄り引き。
+どの型にも title（上の見出し）・source（下の出典。文か、sources の id の並び。どちらも寄っても動かない）・notes（好きな所の文字。"fixed": true で寄っても動かない）・views（視点の寄り引き。
 中心にする x・y と拡大率 zoom。map では lon・lat でも書ける）・from（始めの視点）を書ける。
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ from PIL import Image
 from . import aup2, config, geo
 from . import figure as F
 from .errors import RyousanError
+from .export_log import sha256
 from .voice import voices as resolve_voices
 from .voice.synth import line_wav
 
@@ -214,14 +218,20 @@ def map_scene(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
 
 
 def photo(s: dict, b: Beat, st: F.Style, where: str) -> list[F.Item]:
-    """写真: 画面いっぱいに切り抜いて置く。"""
+    """写真: 画面いっぱいに切り抜いて置く。focus は残したい所（写真の左上が 0,0、右下が 1,1。省けば真ん中）。"""
     path = Path(_need(s, "file", where))
     path = path if path.is_absolute() else config.workspace_dir() / path
     if not path.is_file():
         raise ExplainError(f"{where} の写真が見つかりません: {path}")
     with Image.open(path) as im:
-        zoom = max(s["_size"][0] / im.width, s["_size"][1] / im.height) * 100
-    return [F.image(path.resolve(), 0, 0, zoom, b.start, b.end)]
+        k = max(s["_size"][0] / im.width, s["_size"][1] / im.height)
+        size = im.width * k, im.height * k
+    focus = s.get("focus", [0.5, 0.5])
+    if len(focus) != 2 or not all(0 <= v <= 1 for v in focus):
+        raise ExplainError(f"{where} の focus は [横, 縦] を 0〜1 で書いてください: {focus}")
+    # 残したい所を画面の真ん中に寄せ、写真の端が画面の中に入る手前で止める
+    x, y = (min(max((0.5 - f) * d, (w - d) / 2), (d - w) / 2) for f, d, w in zip(focus, size, s["_size"]))
+    return [F.image(path.resolve(), x, y, k * 100, b.start, b.end)]
 
 
 TYPES = {"question": question, "term": term, "relation": relation, "graph": graph, "chapter": chapter, "bars": bars, "table": table,
@@ -256,13 +266,22 @@ def _aim(s: dict, v: dict) -> tuple[float, float, float]:
     return float(x), float(y), zoom
 
 
+def source_text(source, sources: dict, where: str) -> str | None:
+    """画面の下の出典。文はそのまま、id の並びは sources の名前をつなぐ。"""
+    if not isinstance(source, list):
+        return source
+    if gone := [i for i in source if i not in sources]:
+        raise ExplainError(f"{where} の source の {'・'.join(map(str, gone))} が、台本の sources にありません")
+    return "出典: " + "、".join(sources[i]["text"] for i in source) if source else None
+
+
 def _common(s: dict, b: Beat, st: F.Style) -> list[F.Item]:
     dark = s["type"] in DARK
     out = [F.text(st, n["text"], n["x"], n["y"], n.get("size", 44), b.at(n.get("at")), b.end, n.get("color"), edge=dark) for n in s.get("notes", [])]
     for k, (it, n) in enumerate(zip(out, s.get("notes", []))):
         if n.get("fixed"):
             it.layer = NOTE_LAYER + k
-    fixed = [(TITLE_LAYER, s.get("title") if s["type"] != "question" else None, -455, 46, b.start), (SOURCE_LAYER, s.get("source"), 505, 24, b.start),
+    fixed = [(TITLE_LAYER, s.get("title") if s["type"] != "question" else None, -455, 46, b.start), (SOURCE_LAYER, s["_source"], 505, 24, b.start),
              (HEAD_LAYER, s.get("headline"), 0, 84, b.at(s.get("headline_at")))]
     for layer, words, y, size, t in fixed:
         if words:
@@ -322,7 +341,8 @@ def compose(script: dict, wavs: list[list[tuple[Path, float]]]) -> tuple[aup2.Do
         last = n == len(wavs)
         now = t + round(((TAIL if last else SCENE_GAP) - LINE_GAP) * fps)
         beat = Beat(spans, start, now - 1, fps)
-        s["_size"] = (width, height)
+        s["_size"], s["_span"] = (width, height), (start, now - 1)
+        s["_source"] = source_text(s.get("source"), script.get("sources") or {}, where)
         tone = replace(st, ink="ffffff", pale="cfd3d6", colors={**st.colors, **MAP_COLORS}) if s["type"] in DARK else st
         items += TYPES[s["type"]](s, beat, tone, where) + _common(s, beat, tone)
     items.insert(0, F.Item(0, now - 1, [
@@ -348,6 +368,10 @@ def compose(script: dict, wavs: list[list[tuple[Path, float]]]) -> tuple[aup2.Do
     return aup2.Document(sections), rows
 
 
+def scenes_path(aup2_path: Path) -> Path:
+    return aup2_path.with_suffix(".scenes.json")
+
+
 def build(path: Path, out: Path | None = None, speaker: str | None = None) -> tuple[Path, list[dict], float]:
     script = config.load_json(path, "台本 ")
     if script.get("kind") != "explain":
@@ -366,6 +390,9 @@ def build(path: Path, out: Path | None = None, speaker: str | None = None) -> tu
     doc, rows = compose(script, wavs)
     out = out or ws / "out" / f"{script.get('name') or path.stem}.aup2"
     aup2.save(doc, out)
+    config.save_json(scenes_path(out), {"script": str(path.resolve()), "script_sha256": sha256(path), "fps": float(script.get("fps", 30)), "scenes": [
+        {"no": n, "type": s["type"], "start": s["_span"][0], "end": s["_span"][1], "title": s.get("head") or s.get("headline") or s.get("title") or s.get("term")}
+        for n, s in enumerate(script["scenes"], 1)]})
     return out, rows, (max(o.end for o in doc.objects()) + 1) / float(script.get("fps", 30))
 
 

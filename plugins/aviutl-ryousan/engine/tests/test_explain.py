@@ -154,6 +154,28 @@ def test_photo_covers_the_screen(tmp_path):
         _compose(_script(type="photo", title="", file=str(tmp_path / "none.jpg")))
 
 
+@pytest.mark.parametrize("focus, at", [([0.5, 0], (0, 420)), ([0.5, 1], (0, -420)), ([0.5, 0.5], (0, 0)), ([0, 0.6], (0, -192))])
+def test_photo_keeps_the_chosen_part_and_never_shows_the_ground(tmp_path, focus, at):
+    from PIL import Image
+    p = tmp_path / "p.png"
+    Image.new("RGB", (1000, 1000)).save(p)                # 画面の幅に合わせると 1920×1920。上下に 420 ずつ余る
+    doc, _ = _compose(_script(type="photo", title="", file=str(p), focus=focus))
+    [o] = _objs(doc, "画像ファイル")
+    assert (float(o.effects[1].get("X")), float(o.effects[1].get("Y"))) == at
+    with pytest.raises(E.ExplainError, match="focus"):
+        _compose(_script(type="photo", title="", file=str(p), focus=[0.5, 1.2]))
+
+
+def test_source_ids_become_the_words_on_the_screen():
+    s = _script(source=["a", "b"])
+    s["sources"] = {"a": {"text": "白書"}, "b": {"text": "統計"}}
+    doc, _ = _compose(s)
+    assert "出典: 白書、統計" in [o.effects[0].get("テキスト") for o in _objs(doc, "テキスト")]
+    s["scenes"][0]["source"] = ["c"]
+    with pytest.raises(E.ExplainError, match="c が、台本の sources にありません"):
+        _compose(s)
+
+
 def test_bar_names_are_shown_from_the_start():
     # 棒が後の文で出る場面でも、画面が空のまま声だけにならない
     doc, rows = _compose(_script(type="bars", title="", items=[{"text": "名", "value": 1, "at": 1}]))

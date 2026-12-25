@@ -37,11 +37,21 @@ def _base(engine: dict) -> str:
     return engine["url"].rstrip("/")
 
 
+def _query(v: Voice, text: str) -> dict:
+    q = urllib.parse.urlencode({"text": text, "speaker": v.spec["speaker"]})
+    return json.loads(_http(f"{_base(v.engine)}/audio_query?{q}", b"", v.engine.get("timeout", DEFAULT_TIMEOUT),
+                            f"{v.engine_name} の読み上げの下ごしらえ"))
+
+
+def reading(v: Voice, text: str) -> str | None:
+    """声のソフトが付けた読み（カナ）。読みを返さない声のソフトでは None。"""
+    return _query(v, text).get("kana") if v.type == "voicevox" else None
+
+
 def voicevox(v: Voice, text: str, out: Path) -> None:
     base, timeout = _base(v.engine), v.engine.get("timeout", DEFAULT_TIMEOUT)
     sp = v.spec["speaker"]
-    q = urllib.parse.urlencode({"text": text, "speaker": sp})
-    query = json.loads(_http(f"{base}/audio_query?{q}", b"", timeout, f"{v.engine_name} の読み上げの下ごしらえ"))
+    query = _query(v, text)
     for k, api in VOICEVOX_PARAMS.items():
         if k in v.spec:
             query[api] = v.spec[k]
