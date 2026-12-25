@@ -43,6 +43,9 @@ class McpClient:
         env = dict(os.environ)
         if instance_dir:
             env["AVIUTL2_MCP_INSTANCE_DIRECTORY"] = str(instance_dir)
+        # 既定では、返した画像を全文でログに 2 回ずつ書く（1920×1080 で 1 コマ 10 MB ほど。17 分の書き出しで 80 GB になり、C ドライブが埋まった）
+        for name in ("Default", "ModelContextProtocol"):
+            env[f"Logging__LogLevel__{name}"] = "Warning"
         # 更新の確認は Claude Code が起こすサーバーに任せる（書き出しの途中で版が変わらないように）
         cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                "-File", str(server_script), "-SkipUpdateCheck"]

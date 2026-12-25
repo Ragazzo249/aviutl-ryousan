@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.20.0（2026-12-25）
+
+- 書き出した mp4 の色の印（transfer）が sRGB のままになっていたのを、BT.709 に直した（決定 P42 の続き）。
+- 書き出しのとき、AviUtl2 MCP が描いた画像を全部ログ（`%LOCALAPPDATA%\AviUtl2MCP\logs`）に書き、数十 GB たまるのを直した（決定 P49。ショートも）。前の版でたまった `server-*.jsonl` は、AviUtl2 MCP が動いていなければ消してよい。
+
 ## 0.19.0（2026-12-24）
 
 - 写真・映像・衛星写真・国境線・統計を、使ってよい条件と出典つきで取れるようにした（stock スキル、`python -m src.stock`。決定 P43〜P46）。写真と映像は Pexels・Pixabay・Coverr（無料の鍵が要る）と Wikimedia Commons・Openverse・NASA・Internet Archive（鍵は要らない）から探し、番号つきの一覧画像から選んだものだけを落とす。
