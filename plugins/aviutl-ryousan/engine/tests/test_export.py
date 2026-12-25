@@ -1,14 +1,18 @@
 import math
+import os
 import shutil
 import struct
 import subprocess
+import sys
 import threading
+import time
 import unittest
 import wave
 import zlib
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -250,6 +254,52 @@ class ExportTest(EnvCase):
         self.assertEqual((len(procs), all(x.closed for x in procs)), (3, True))
         self.assertFalse(p.with_suffix(".mp4").exists() or list(self.root.glob("*.part.mp4")))
 
+    def _means(self, mp4):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+        return [sum(raw[i:i + W * H]) / (W * H) for i in range(0, len(raw), W * H)]
+
+    def test_resume_draws_only_what_is_left(self):
+        p = self._project(90)                                  # 15 フレームずつの 6 区間
+        keep = self.ws / "_out" / "書き出しの途中"
+        _, launcher, client = self._fleet(p.resolve(), fail_at=70)
+        with self.assertRaises(McpError):
+            export.export(p, progress=lambda s: None, launcher=launcher, client_factory=client, workers=1)
+        [folder] = [d for d in keep.iterdir() if d.is_dir()]
+        self.assertEqual(sorted(f.name for f in folder.iterdir()), [f"{a:06d}-{a + 15:06d}.mp4" for a in (0, 15, 30, 45)])
+        drawn, (_, launcher, client) = [], self._fleet(p.resolve())
+
+        def counting():
+            c = client()
+            call = c.call
+            c.call = lambda tool, args=None: (drawn.append(args["frame"] - 1) if tool == "aviutl_render_preview" else None, call(tool, args))[1]
+            return c
+        r = export.export(p, progress=lambda s: None, launcher=launcher, client_factory=counting, workers=2)   # 数が変わっても続けられる
+        self.assertTrue(r.ok, r.checks)
+        self.assertEqual(sorted(drawn), list(range(60, 90)))
+        self.assertEqual([f for f, m in enumerate(self._means(r.mp4)) if abs(m - (40 + 2 * f)) >= 1.5], [])
+        self.assertEqual(list(keep.iterdir()), [])             # 書き出せたら残さない
+
+    def test_resume_starts_over_when_a_material_changed(self):
+        p = self._project(90)
+        before = export.resume_key(export.target(p))
+        self.assertEqual(export.resume_key(export.target(p)), before)
+        sine_wav(self.root / "a.wav", 0.9)
+        self.assertNotEqual(export.resume_key(export.target(p)), before)
+
+    def test_same_file_is_not_exported_twice_at_once(self):
+        t = export.target(self._project(30))
+        with mock.patch.object(export.filelock.time, "monotonic", side_effect=[0, 0, 11]), export.part_folder(t):
+            with self.assertRaisesRegex(export.ExportError, "ほかで書き出しています"):
+                with export.part_folder(t):
+                    pass
+
+    def test_chunks_split_evenly_among_one_to_three(self):
+        for frames in (1, 5, 332, 3249, 31318):
+            c = export.chunks(frames)
+            self.assertEqual((c[0].start, c[-1].stop, sum(map(len, c))), (0, frames, frames))
+            self.assertLessEqual(max(map(len, c)), export.CHUNK)
+            self.assertEqual(len(c) % 6 if frames >= 6 else 0, 0)
+
     def test_worker_count_follows_the_pc(self):
         self.assertEqual(export.worker_count(3249, 14.0, 16), 3)
         self.assertEqual(export.worker_count(3249, 7.5, 16), 2)   # 空きメモリが少ない
@@ -288,6 +338,24 @@ class ExportTest(EnvCase):
             raise AssertionError("起動してはいけない")
         with self.assertRaisesRegex(audio.AudioError, "ループ"):
             export.export(p, progress=lambda s: None, launcher=launcher, client_factory=lambda: None)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows だけ")
+def test_started_program_dies_with_us():
+    """書き出しが強制終了されても、AviUtl2 が残ってメモリを使い続けない（決定 P50）。"""
+    code = ("import subprocess, sys, time; from src import export\n"
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; print(1, flush=True); time.sleep(60)'], stdout=subprocess.PIPE)\n"
+            "job = export._tie_to_me(p); p.stdout.read(1); print(p.pid, flush=True); time.sleep(60)")
+    me = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, cwd=Path(__file__).parent.parent)
+    pid = int(me.stdout.readline())
+    alive = lambda: str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, errors="replace").stdout
+    assert alive()
+    # venv の python.exe は本体を子として起こすので、木ごと落とさず、本体だけを強制終了する
+    subprocess.run(["taskkill", "/F", "/PID", str(me.pid)], capture_output=True)
+    deadline = time.monotonic() + 10
+    while alive() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert not alive()
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg が無い")

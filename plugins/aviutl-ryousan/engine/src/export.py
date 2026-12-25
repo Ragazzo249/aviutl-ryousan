@@ -3,18 +3,21 @@
 使い方: python -m src.export <組み直した>.aup2 [-o <出力.mp4>] [--scene <シーン名>] [--workers <数>] [--json]
 
 書き出し専用の AviUtl2 を起動してファイルを開き、AviUtl2 MCP で全フレームを描いて ffmpeg に流す。長い動画は区間に分け、
-AviUtl2 を最大 3 つ同時に動かす（決定 P35）。
+AviUtl2 を最大 3 つ同時に動かす（決定 P35）。描けた区間は作業フォルダに残し、途中で止まったら同じコマンドで続きから描く（決定 P50）。
 利用者が開いている AviUtl2 には触らない。音声は .aup2 から ffmpeg で混ぜる（src.audio）。
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,7 +25,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from . import audio, aup2, aviutl, export_log
+from . import audio, aup2, aviutl, config, credits, export_log, filelock
 from .errors import RyousanError
 from .mcp import McpClient, McpError
 
@@ -34,10 +37,15 @@ MIN_FRAMES = 300
 CPUS_PER_WORKER = 4
 GB_PER_WORKER = 2.5
 KEEP_FREE_GB = 2.0
+# 区間は CHUNK フレームまで。数は 1〜3 のどれでも等分できる 6 の倍数にする（決定 P50）
+CHUNK = 1500
+CHUNKS_STEP = 6
+KEEP_DAYS = 7
 # 何も書かないと ffmpeg は BT.601 で変換し、HD の動画を BT.709 とみなす再生側で色がずれる（赤 e4555a が f06257 になる。決定 P42）
 COLOR_ARGS = ("-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
               "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",      # PNG の sRGB の印が残ると、上の -color_trc が効かない
               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
+X264_ARGS = ("-c:v", "libx264", "-preset", "medium", "-crf", "18")
 
 
 class ExportError(RyousanError):
@@ -89,6 +97,33 @@ def target(path: Path, scene_name: str | None = None) -> Target:
                   int(s.require("video.height", "書き出す .aup2")), max(o.end for o in objects) + 1)
 
 
+def _tie_to_me(p: subprocess.Popen) -> int | None:
+    """このプログラムが強制終了されたら、p も閉じられるようにする（Windows のジョブ）。戻り値はジョブのハンドルで、終わるまで閉じない。"""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong), ("flags", w.DWORD), ("min_ws", ctypes.c_size_t),
+                    ("max_ws", ctypes.c_size_t), ("active", w.DWORD), ("affinity", ctypes.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("basic", Basic), ("io", ctypes.c_ulonglong * 6), ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+                    ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t)]
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = w.HANDLE
+    k.CreateJobObjectW.argtypes = [w.LPVOID, w.LPCWSTR]
+    k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD]
+    k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    job = k.CreateJobObjectW(None, None)
+    info = Extended()
+    info.basic.flags = 0x2000                            # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if job and k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):      # 9 = ExtendedLimitInformation
+        k.AssignProcessToJobObject(job, int(p._handle))
+    return job
+
+
 class AviUtlProcess:
     """書き出し専用に起動した AviUtl2。閉じるのは自分で起動したものだけ。"""
 
@@ -98,6 +133,7 @@ class AviUtlProcess:
         except OSError as e:
             raise ExportError(f"AviUtl2 を起動できません: {e}") from e
         self.pid = self.p.pid
+        self.job = _tie_to_me(self.p)
 
     def close(self) -> None:
         if self.p.poll() is not None:
@@ -156,7 +192,7 @@ def encoder(t: Target, out: Path, ffmpeg: str) -> subprocess.Popen:
     """1 区間の映像だけの mp4。どの区間も同じ設定にし、あとで符号化し直さずにつなぐ。"""
     rate = f"{t.rate.numerator}/{t.rate.denominator}"
     args = [ffmpeg, "-v", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", rate, "-i", "-",
-            *COLOR_ARGS, "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", rate, str(out)]
+            *COLOR_ARGS, *X264_ARGS, "-r", rate, str(out)]
     return subprocess.Popen(args, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
@@ -194,6 +230,55 @@ def worker_count(frames: int, memory_gb: float | None, cpus: int | None) -> int:
 def ranges(frames: int, n: int) -> list[range]:
     cuts = [frames * i // n for i in range(n + 1)]
     return [range(a, b) for a, b in zip(cuts, cuts[1:])]
+
+
+def chunks(frames: int) -> list[range]:
+    """描く区間。フレーム数だけで決まるので、続きから描くときに AviUtl2 の数が違っても同じ区切りになる。"""
+    return ranges(frames, min(frames, math.ceil(frames / CHUNK / CHUNKS_STEP) * CHUNKS_STEP))
+
+
+def resume_key(t: Target) -> str:
+    """描けた区間を使い回してよい書き出しの鍵。.aup2・素材・書き出しの設定のどれかが変わると、別の鍵になる。"""
+    files = []
+    for f in credits.files_of_doc(t.doc):
+        try:
+            st = os.stat(f)
+            files.append((f, st.st_size, st.st_mtime_ns))
+        except OSError:
+            files.append((f, None, None))
+    ident = [export_log.sha256(t.path), t.scene, files, COLOR_ARGS, X264_ARGS]
+    return hashlib.sha256(json.dumps(ident, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def part_folder(t: Target):
+    """描けた区間の置き場所。書き出せたら消し、途中で止まったら残す。古いものは次の書き出しで片づける。"""
+    root = config.out_dir() / "書き出しの途中"
+    root.mkdir(parents=True, exist_ok=True)
+    key = resume_key(t)
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(filelock.guard(root / key, f"{key}.lock"))
+        except RyousanError as e:
+            raise ExportError("同じ .aup2 を、ほかで書き出しています。終わるのを待ってください") from e
+        for d in root.iterdir():
+            if re.fullmatch(r"[0-9a-f]{16}", d.name) and d.name != key and time.time() - d.stat().st_mtime > KEEP_DAYS * 86400:
+                shutil.rmtree(d, ignore_errors=True)
+        folder = root / key
+        folder.mkdir(exist_ok=True)
+        try:
+            yield folder
+        except BaseException:
+            for f in folder.iterdir():
+                if not re.fullmatch(r"\d+-\d+\.mp4", f.name):
+                    with contextlib.suppress(OSError):
+                        f.unlink()
+            with contextlib.suppress(OSError):
+                folder.rmdir()                     # 描けた区間が 1 つも無いときだけ消える
+            raise
+        shutil.rmtree(folder, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        (root / f"{key}.lock").unlink()
 
 
 def inspect(mp4: Path, t: Target, ffprobe: str = "ffprobe", ffmpeg: str = "ffmpeg") -> list[tuple[str, bool, str]]:
@@ -244,67 +329,85 @@ def _stop(enc: subprocess.Popen) -> None:
             pass
 
 
-def _render_range(t: Target, frames: range, part: Path, ffmpeg: str, launcher, client_factory, stop: threading.Event,
-                  opened, tick) -> None:
-    """書き出し専用の AviUtl2 を 1 つ起動し、frames を描いて part に書く。"""
+@contextlib.contextmanager
+def session(t: Target, launcher, client_factory):
+    """書き出し専用の AviUtl2 を 1 つ起動し、(client, instanceId) を渡す。どこで失敗しても閉じる。"""
     proc = launcher()
-    enc = None
     try:
         with client_factory() as client:
             inst, current = wait_instance(client, proc.pid, t.path)
             if current != t.scene:
                 # 描画は表に出ているシーンにしか効かない
                 client.call("aviutl_open_scene", {"instanceId": inst, "sceneId": t.scene})
-            opened()
-            enc = encoder(t, part, ffmpeg)
-            for f in frames:
-                if stop.is_set():
-                    return
-                png = render_frame(client, inst, t, f)
-                try:
-                    enc.stdin.write(png)
-                except OSError as err:
-                    raise ExportError("ffmpeg が止まりました: " + _stderr(enc)) from err
-                tick()
-            enc.stdin.close()
-            if enc.wait() != 0:
-                raise ExportError("ffmpeg の書き出しが失敗しました: " + _stderr(enc))
+            yield client, inst
     finally:
-        if enc:
-            _stop(enc)
-        # 起動した AviUtl2 は、どこで失敗しても閉じる
         proc.close()
 
 
+def _render_chunk(t: Target, client, inst: str, frames: range, part: Path, ffmpeg: str, stop: threading.Event, tick) -> None:
+    tmp = part.with_suffix(".tmp.mp4")
+    enc = encoder(t, tmp, ffmpeg)
+    try:
+        for f in frames:
+            if stop.is_set():
+                return
+            png = render_frame(client, inst, t, f)
+            try:
+                enc.stdin.write(png)
+            except OSError as err:
+                raise ExportError("ffmpeg が止まりました: " + _stderr(enc)) from err
+            tick()
+        enc.stdin.close()
+        if enc.wait() != 0:
+            raise ExportError("ffmpeg の書き出しが失敗しました: " + _stderr(enc))
+    finally:
+        _stop(enc)
+    os.replace(tmp, part)
+
+
 def _render_all(t: Target, folder: Path, ffmpeg: str, launcher, client_factory, workers: int, progress) -> list[Path]:
-    """全フレームを区間に分けて同時に描く。1 つでも失敗したら、ほかも止めて最初のエラーを上げる。"""
-    parts = [(r, folder / f"seg{i:02d}.mp4") for i, r in enumerate(ranges(t.frames, workers))]
+    """全フレームを区間に分けて同時に描く。描けている区間は飛ばす。1 つでも失敗したら、ほかも止めて最初のエラーを上げる。"""
+    parts = [(r, folder / f"{r.start:06d}-{r.stop:06d}.mp4") for r in chunks(t.frames)]
+    todo = [p for p in parts if not p[1].is_file()]
+    if not todo:
+        progress("どの区間も描けているので、つなぐだけにする")
+        return [p for _, p in parts]
+    left = sum(len(r) for r, _ in todo)
+    if left < t.frames:
+        progress(f"前に描けた {t.frames - left} フレームを使い、続きから描く")
+    # 1 つの AviUtl2 には続きの区間を渡す（録画の頭出しの待ちを増やさない。決定 P35）
+    shares = [todo[r.start:r.stop] for r in ranges(len(todo), min(workers, len(todo)))]
     stop, lock = threading.Event(), threading.Lock()
-    done, n_open, step, started = 0, 0, max(1, t.frames // 10), time.monotonic()
+    done, n_open, step, started = 0, 0, max(1, left // 10), time.monotonic()
 
     def opened():
         nonlocal n_open, started
         with lock:
             n_open += 1
-            if n_open == len(parts):
+            if n_open == len(shares):
                 started = time.monotonic()
-                progress(f"AviUtl2 を {len(parts)} つ開いた。{t.frames} フレームを描く")
+                progress(f"AviUtl2 を {len(shares)} つ開いた。{left} フレームを描く")
 
     def tick():
         nonlocal done
         with lock:
             done += 1
             if done % step == 0:
-                progress(f"{done * 100 // t.frames}%（{time.monotonic() - started:.0f} 秒）")
+                progress(f"{done * 100 // left}%（{time.monotonic() - started:.0f} 秒）")
 
-    def run(part):
+    def run(share):
         try:
-            _render_range(t, *part, ffmpeg, launcher, client_factory, stop, opened, tick)
+            with session(t, launcher, client_factory) as (client, inst):
+                opened()
+                for frames, part in share:
+                    if stop.is_set():
+                        return
+                    _render_chunk(t, client, inst, frames, part, ffmpeg, stop, tick)
         except BaseException:
             stop.set()
             raise
-    with ThreadPoolExecutor(max_workers=len(parts)) as ex:
-        futures = [ex.submit(run, p) for p in parts]
+    with ThreadPoolExecutor(max_workers=len(shares)) as ex:
+        futures = [ex.submit(run, s) for s in shares]
         try:
             for fu in as_completed(futures):
                 fu.result()
@@ -312,6 +415,17 @@ def _render_all(t: Target, folder: Path, ffmpeg: str, launcher, client_factory, 
             stop.set()  # 中断（Ctrl+C）でも、描いている途中の AviUtl2 を閉じさせる
             raise
     return [p for _, p in parts]
+
+
+def tools(t: Target):
+    """(AviUtl2 を起動する関数, MCP につなぐ関数)。"""
+    exe = aviutl.find_exe()
+    m = aviutl.mcp_install()
+    if exe is None:
+        raise ExportError("AviUtl ExEdit2 の本体が見つかりません（setup の点検を見てください）")
+    if m.server_script is None:
+        raise ExportError("AviUtl2 MCP が入っていません（setup の点検を見てください）")
+    return lambda: AviUtlProcess(exe, t.path), lambda: McpClient.for_install(m.server_script, m.instance_dir)
 
 
 def export(path: Path, out: Path | None = None, scene_name: str | None = None, progress=print,
@@ -325,24 +439,18 @@ def export(path: Path, out: Path | None = None, scene_name: str | None = None, p
         out = Path(of) if of else t.path.with_suffix(".mp4")
     out = out.resolve()
     if launcher is None or client_factory is None:
-        exe = aviutl.find_exe()
-        m = aviutl.mcp_install()
-        if exe is None:
-            raise ExportError("AviUtl ExEdit2 の本体が見つかりません（setup の点検を見てください）")
-        if m.server_script is None:
-            raise ExportError("AviUtl2 MCP が入っていません（setup の点検を見てください）")
-        launcher = launcher or (lambda: AviUtlProcess(exe, t.path))
-        client_factory = client_factory or (lambda: McpClient.for_install(m.server_script, m.instance_dir))
+        real = tools(t)
+        launcher, client_factory = launcher or real[0], client_factory or real[1]
 
     segs, total = audio.plan(t.doc, t.scene, float(t.rate))
     rate = int(t.doc.scenes()[t.scene].get("audio.rate") or audio.SAMPLE_RATE_DEFAULT)
-    with tempfile.TemporaryDirectory(prefix="aviutl-ryousan-") as td:
-        wav = Path(td) / "audio.wav"
+    with part_folder(t) as td:
+        wav = td / "audio.wav"
         audio.mix(segs, total, wav, rate, ffmpeg)
         progress(f"音声を混ぜた（{len(segs)} 本）")
         out.parent.mkdir(parents=True, exist_ok=True)
         workers = workers or worker_count(t.frames, free_memory_gb(), os.cpu_count())
-        segments = _render_all(t, Path(td), ffmpeg, launcher, client_factory, min(workers, t.frames), progress)
+        segments = _render_all(t, td, ffmpeg, launcher, client_factory, workers, progress)
         part = out.with_name(out.stem + ".part.mp4")
         try:
             join(t, segments, wav, part, ffmpeg)
