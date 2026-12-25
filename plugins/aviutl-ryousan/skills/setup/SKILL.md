@@ -158,7 +158,8 @@ mp4 の書き出しと試写は AviUtl2 MCP（gomi1124/Aviutl2MCP）を使う。
 - **投稿先のチャンネル**（`channel`。言われたときだけ変える）: 既定は空で、動画が素材を使うパックの `pack.json` の `channel.youtube_channel_id` に上げる。この PC ではパックのチャンネルではなく別のチャンネル（自分のチャンネルなど）に上げると言われたら、そのチャンネルの URL か ID を尋ねて `channel=<答え>` で書く（どのパックの動画もそこに上がる。パックの channel はタイトル案の参考にそのまま使う）。パックに戻すときは `channel=`。書いたら 5-2 でそのチャンネルの認証を確かめる（YMM4 版 P191・P192）。
 - 利用者が JSON を書くことはない。値は問いで聞いて `settings <項目>=<値>` で書く（チャンネルごとの値は `channels.<UC…>.<項目>=<値>`。書ける項目は `schedule_times`・`schedule_rule`・`cross_post`・`label`。空の値で外すと上の共通の値に戻る）。
 - ほかの項目（言われたときだけ変える）: `category_id`（既定 22。ゲームは 20）、`tags`（既定のタグ。`,` 区切り）、`description_head`（説明欄の頭に入れる文。改行は `\n` と書く。例: `"description_head=【Discordはこちら】\nhttps://…"`）、`made_for_kids`（既定 false）、`notify_subscribers`（既定 true）、`daily_upload_limit`（1 日の投稿の上限。既定 100）、`audited`（5-3）。
-- 投稿しない（`destination=none`）なら 5-2・5-3 は飛ばす。
+- **横の解説動画の投稿**（`explain.<項目>`。解説動画を投稿したいと言われたときだけ尋ねる。決定 P55）: ショートとは別に決める。投稿先のチャンネルの URL か ID を尋ねて `explain.channel=<答え>` で書く（書くまで解説動画は投稿されない。素材パックのチャンネルには自動で上げない）。ショートが「投稿しない」なら `explain.destination=youtube` も書く。ほかに変えられるのは `explain.privacy`（書かなければショートと同じ）・`explain.metadata`（既定 `confirm`）・`explain.category_id`（既定 27 = 教育）・`explain.tags`・`explain.description_head`。空の値で外す。予約の時刻はチャンネルごとの枠（`channels.<UC…>.schedule_times`）で変える。書いたら 5-2 でそのチャンネルを認証する。15 分を超える動画は、チャンネルの電話番号の確認（https://www.youtube.com/verify）も要る。
+- 投稿しない（`destination=none` で、`explain.destination` も無いか `none`）なら 5-2・5-3 は飛ばす。
 
 ### 5-2. 認証（4 の表の「YouTube の認証」「投稿先のチャンネル（<パック> か 投稿の設定）」）
 

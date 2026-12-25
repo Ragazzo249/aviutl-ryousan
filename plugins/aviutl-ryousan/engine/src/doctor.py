@@ -306,12 +306,18 @@ def check_targets(chs: list[dict]) -> list[dict]:
         s, _ = upload.load_settings()
     except RyousanError:
         return []  # 作業フォルダ・投稿の設定の行で NG にしてある
-    if s["channel"]:
-        key = s["channel"]
+
+    def fixed(id_: str, name: str, key: str) -> dict:
         hit = youtube.find_token(key, chs)
-        return [item("upload.channel", "投稿先のチャンネル（投稿の設定）", "ok" if hit else "warn",
-                     f"{key} → 認証あり{youtube.label(hit)}" if hit else f"{key} の認証が無い（投稿の前に止まる）",
-                     "" if hit else f"setup の投稿の設定で、{key} のチャンネルのアカウントを選んで認証してください")]
+        return item(id_, name, "ok" if hit else "warn",
+                    f"{key} → 認証あり{youtube.label(hit)}" if hit else f"{key} の認証が無い（投稿の前に止まる）",
+                    "" if hit else f"setup の投稿の設定で、{key} のチャンネルのアカウントを選んで認証してください")
+    es = upload.for_explain(s)
+    own = [fixed("upload.explain", "投稿先のチャンネル（横の解説動画）", es["channel"])] if es["channel"] and es["destination"] != "none" else []
+    if s["destination"] == "none":
+        return own
+    if s["channel"]:
+        return [fixed("upload.channel", "投稿先のチャンネル（投稿の設定）", s["channel"]), *own]
     try:
         targets = upload.pack_targets()
     except config.ConfigError:
@@ -330,7 +336,7 @@ def check_targets(chs: list[dict]) -> list[dict]:
         out.append(item(row, title, "ok" if hit else "warn",
                         f"{key} → 認証あり{youtube.label(hit)}" if hit else f"{key} の認証が無い（このパックの動画は投稿の前に止まる）",
                         "" if hit else f"setup の投稿の設定で、{key} のチャンネルのアカウントを選んで認証してください"))
-    return out
+    return out + own
 
 
 def check_upload() -> list[dict]:
@@ -342,7 +348,7 @@ def check_upload() -> list[dict]:
     except RyousanError as e:
         return [item("upload.settings", "投稿の設定", "ng", str(e), "setup の投稿の設定で入れ直してください")]
     out = [item("upload.settings", "投稿の設定", "ok", upload.describe(s) + ("" if have else "（既定のまま。setup で変えられる）"))]
-    if s["destination"] == "none":
+    if s["destination"] == upload.for_explain(s)["destination"] == "none":
         return out
     try:
         st = youtube.auth_state()
