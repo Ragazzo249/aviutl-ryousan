@@ -1,11 +1,14 @@
-"""完成したショートを YouTube に投稿する（upload スキル。YMM4 版 P44〜P49）。
+"""完成したショートと横の解説動画を YouTube に投稿する（upload スキル。YMM4 版 P44〜P49、決定 P54〜P56）。
 
 使い方:
   python -m src.upload post <動画>.mp4 [--dry-run] [--title <T>] [--description-file <F>] [--tags a,b] [--at "YYYY-MM-DD HH:MM"]
                                        [--yes] [--again] [--aup2 <P>] [--pack <名前>] [--channel <ID か URL>]
-      投稿の設定に従って投稿する。--dry-run は YouTube に何も送らず、送るはずの中身を出す
+                                       [--explain] [--thumbnail <画像>]
+      投稿の設定に従って投稿する。--dry-run は YouTube に何も送らず、送るはずの中身を出す。
+      .aup2 の隣に <名前>.scenes.json があれば（src.explain が書く）横の解説動画として扱う。無い解説動画は --explain を付ける
   python -m src.upload settings [<項目>=<値> ...]   投稿の設定を見る・変える（作業フォルダの youtube/投稿設定.json）
       チャンネルごとの値は channels.<UC…>.<項目>=<値>（項目は schedule_times・schedule_rule・cross_post・label。空の値で外す）
+      横の解説動画だけの値は explain.<項目>=<値>（項目は destination・channel・privacy・metadata・category_id・tags・description_head。空の値で外す）
   python -m src.upload auth [--client <client_secret_*.json>]   ブラウザで 1 チャンネルを認証する（チャンネルごとに保存）
   python -m src.upload check                        保存した認証が生きているかを確かめる（チャンネルごとに 1 回問い合わせる）
   python -m src.upload reschedule <動画 ID か URL> --at "YYYY-MM-DD HH:MM" [--dry-run] [--channel <ID か URL>]
@@ -22,7 +25,7 @@
 
 投稿先のチャンネル（YMM4 版 P51・P191）: --channel → --pack のパックの channel → 投稿の設定の channel（PC ごと）
 → 動画の .aup2 が素材を使うパックの channel（channel を持つパックだけを見る）→ channel を持つパックが全部で 1 つならそれ。
-決まらなければ投稿しない。
+決まらなければ投稿しない。横の解説動画は --channel → --pack → 投稿の設定の explain.channel だけで決める（決定 P55）。
 本番は投稿の前に、そのチャンネルの認証で YouTube にチャンネルを問い合わせ、投稿先と違えば投稿しない（終了コード 2）。
 
 終了コード（post）:
@@ -50,6 +53,9 @@ from .console import utf8_console
 SETTINGS_NAME = "投稿設定.json"
 LOG_NAME = "投稿の記録.jsonl"
 UTC = dt.timezone.utc
+LONG_SEC = 15 * 60  # これより長い動画は、電話番号で確認したチャンネルだけが上げられる（YouTube ヘルプ 71673、2026-12-25 に確かめた）
+THUMB_MAX = 50 * 1024 * 1024
+THUMB_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 SHORT_MAX_SEC = 180  # 2024-10-15 以降の規定: 正方形か縦長で 3 分以内（YouTube ヘルプ 15424877、2026-11-18 に確かめた）
 TITLE_MAX = 100
 DESC_MAX = 5000
@@ -75,11 +81,15 @@ DEFAULTS: dict = {
     "cross_post": "ask",
     "mp4_after_upload": "keep",
     "channels": {},
+    "explain": {},
 }
+# 横の解説動画だけの値。ここにある項目は、書いていなければショートの値を引き継がずこの既定にする（決定 P55）
+EXPLAIN_DEFAULTS = {"channel": "", "metadata": "confirm", "category_id": "27", "tags": [], "description_head": ""}
+EXPLAIN_KEYS = ("destination", "privacy", *EXPLAIN_DEFAULTS)
 # 0.46.0 の settings はどの項目を変えても comments を書き出した。止めずに読み捨て、次の保存で消す（YMM4 版 P357）
 RETIRED = ("comments",)
 # 既定のままなら設定のファイルに書かない。知らない項目で止まる前の版（動いている session）を巻き込まないため
-SPARSE = ("mp4_after_upload",)
+SPARSE = ("mp4_after_upload", "explain")
 CHOICES = {
     "destination": {"youtube": "YouTube ショート", "none": "投稿しない"},
     "privacy": {"scheduled": "予約公開", "private": "非公開", "public": "即時公開"},
@@ -163,7 +173,17 @@ def _check_value(key: str, v):
             if own:
                 out[cid] = own
         return out
+    if key == "explain":
+        if not isinstance(v, dict):
+            raise RyousanError(f"投稿の設定の explain は項目の並びです: {v!r}")
+        return {_explain_key(k): _check_value(k, x) for k, x in v.items()}
     raise RyousanError(f"投稿の設定に知らない項目があります: {key!r}（ある: {list(DEFAULTS)}）")
+
+
+def _explain_key(k: str) -> str:
+    if k not in EXPLAIN_KEYS:
+        raise RyousanError(f"投稿の設定の explain に知らない項目があります: {k!r}（ある: {list(EXPLAIN_KEYS)}）")
+    return k
 
 
 def _check_channel_id(cid) -> str:
@@ -195,6 +215,11 @@ def for_channel(s: dict, cid: str | None) -> dict:
     """投稿先のチャンネルに効く設定。channels.<cid> にある項目だけを上の段から差し替える。"""
     own = s["channels"].get(cid, {}) if cid else {}
     return {**s, **{k: v for k, v in own.items() if k != "label"}}
+
+
+def for_explain(s: dict) -> dict:
+    """横の解説動画に効く設定。"""
+    return {**s, **EXPLAIN_DEFAULTS, **s["explain"]}
 
 
 def channel_id_of(target: str) -> str | None:
@@ -238,6 +263,9 @@ def _parse_pair(pair: str) -> tuple[str, object]:
         if sub == "label":
             return k, raw
         return k, _parse_pair(f"{sub}={raw}")[1]
+    if k.startswith("explain."):
+        sub = _explain_key(k.split(".", 1)[1])
+        return k, _parse_pair(f"{sub}={raw}")[1] if raw else None
     if k in LISTS:
         return k, [x for x in re.split(r"[,、，]", raw) if x.strip()]
     if k in INTS:
@@ -273,6 +301,12 @@ def set_settings(pairs: list[str]) -> dict:
             raise RyousanError("version は変えられません")
         if k == "channels":
             raise RyousanError("チャンネルごとの設定は channels.<チャンネル ID>.<項目>=<値> の形で 1 つずつ書いてください")
+        if k == "explain":
+            raise RyousanError("横の解説動画の設定は explain.<項目>=<値> の形で 1 つずつ書いてください")
+        if k.startswith("explain."):
+            own = {x: y for x, y in s["explain"].items() if x != k.split(".", 1)[1]}
+            s["explain"] = _check_value("explain", own if v is None else {**own, k.split(".", 1)[1]: v})
+            continue
         if k.startswith("channels."):
             cid, sub = _channel_path(k)
             chs = {c: dict(d) for c, d in s["channels"].items()}
@@ -293,6 +327,15 @@ def set_settings(pairs: list[str]) -> dict:
 
 
 def describe(s: dict) -> str:
+    if not s["explain"]:
+        return _describe(s)
+    es = for_explain(s)
+    where = "投稿しない" if es["destination"] == "none" else "・".join([
+        f"投稿先 {es['channel'] or '未設定'}", CHOICES["privacy"][es["privacy"]], CHOICES["metadata"][es["metadata"]]])
+    return f"ショートは{_describe(s)}。横の解説動画は{where}"
+
+
+def _describe(s: dict) -> str:
     if s["destination"] == "none":
         return "投稿しない"
     parts = [CHOICES["destination"][s["destination"]] + (f"（投稿先 {s['channel']}）" if s["channel"] else ""),
@@ -581,12 +624,54 @@ def short_problems(info: dict) -> list[str]:
     return out
 
 
+def explain_problems(info: dict) -> list[str]:
+    if "error" in info:
+        return short_problems(info)
+    if info["width"] <= info["height"]:
+        return [f"横長ではない（{info['width']}x{info['height']}）ので、横の解説動画ではありません"]
+    return []
+
+
+def thumbnail_problem(p: Path) -> str | None:
+    if p.suffix.lower() not in THUMB_TYPES:
+        return f"サムネイルは jpg か png です: {p}"
+    if not p.is_file():
+        return f"サムネイルの画像がありません: {p}"
+    if p.stat().st_size > THUMB_MAX:
+        return f"サムネイルが {p.stat().st_size / 1e6:.1f} MB あります（YouTube の上限は 50 MiB）: {p}"
+    from PIL import Image
+    try:
+        with Image.open(p) as im:
+            im.verify()
+    except Exception:
+        return f"サムネイルの画像が読めません: {p}"
+    return None
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def find_aup2(mp4: Path) -> Path | None:
+    """mp4 と同じ名前の .aup2。mp4 を別のドライブに書き出したときは、書き出しの記録から引く（決定 P54）。"""
+    here = mp4.with_suffix(".aup2")
+    if here.is_file():
+        return here
+    entries = export_log.read()
+    if not entries:
+        return None
+    digest = sha256(mp4)
+    e = next((e for e in reversed(entries) if e["sha256"] == digest), None)
+    return Path(e["aup2"]) if e and Path(e["aup2"]).is_file() else None
+
+
+def has_scenes(aup2: Path | None) -> bool:
+    from .explain import scenes_path
+    return aup2 is not None and scenes_path(aup2).is_file()
 
 
 # --- タイトル・説明・タグ ---
@@ -681,6 +766,27 @@ def build_description(head: str, aup2: Path | None) -> tuple[str, list[str]]:
     return text, notes
 
 
+def explain_description(head: str, aup2: Path | None, seconds: float | None) -> tuple[str, list[str]]:
+    """概要欄の文（目次・クレジット・出典）。目次の時刻は .aup2 の場面から出すので、mp4 と長さが違えば止める。"""
+    from . import explain_check
+    if not has_scenes(aup2):
+        raise Stop("この解説動画には場面の時刻（<名前>.scenes.json）が無く、概要欄の文を作れません。"
+                   "文のファイルを --description-file で渡すか、python -m src.explain で組み直してください")
+    times = explain_check.timing(aup2)
+    total = (times["scenes"][-1]["end"] + 1) / times["fps"]
+    if seconds is not None and abs(total - seconds) > 1:
+        raise Stop(f"mp4（{seconds:.1f} 秒）と .aup2（{total:.1f} 秒）の長さが違うので、目次の時刻がずれます。"
+                   "書き出したあとに組み直したなら、もう一度書き出してください")
+    text, notes = explain_check.describe(aup2)
+    written = aup2.with_name(aup2.stem + "_概要欄.txt")
+    if written.is_file() and written.read_text(encoding="utf-8-sig").strip() != text.strip():
+        notes.append(f"{written.name} の文は、いま作った説明と違います。手で直した文を使うなら --description-file で渡してください")
+    text, _ = _angle("\n\n".join(x for x in (head.strip(), text.strip()) if x))
+    if len(text) > DESC_MAX:
+        raise Stop(f"説明が {len(text)} 字あり、YouTube の上限 {DESC_MAX} 字を超えます。出典などを短くした文を --description-file で渡してください")
+    return text, notes
+
+
 def build_tags(title: str, base: list[str]) -> tuple[list[str], list[str]]:
     tags: list[str] = []
     for t in [*base, *HASHTAG.findall(title)]:
@@ -770,6 +876,16 @@ def target_channel(aup2: Path | None, pack_name: str | None = None, channel: str
                "パックの pack.json の channel.youtube_channel_id に投稿先を書くか、--channel で投稿先を渡してください")
 
 
+def explain_target(pack_name: str | None, channel: str | None, setting: str) -> tuple[str, str]:
+    """横の解説動画の投稿先。素材パックのチャンネルはショートのものなので、黙って倒さない（決定 P55）。"""
+    if channel or pack_name:
+        return target_channel(None, pack_name, channel)
+    if setting:
+        return setting, "投稿の設定の explain.channel"
+    raise Stop("横の解説動画の投稿先のチャンネルが決まっていません（素材パックのチャンネルには、推測で上げません）。"
+               "--channel で渡すか、`python -m src.upload settings explain.channel=<ID か URL>` で決めてください")
+
+
 def _missing_auth(key: str, chs: list[dict], legacy: str | None) -> str:
     have = "、".join(youtube.label(c) for c in chs) or "なし"
     msg = (f"投稿先のチャンネル {key} の認証がありません（認証済み: {have}）。投稿していません。"
@@ -795,6 +911,16 @@ def pick_auth(key: str, http=None, now=None) -> dict:
 
 
 # --- 投稿 ---
+
+def long_check(state: str | None, ch: dict) -> list[str]:
+    """15 分を超える動画を上げられるか。上げられないチャンネルでは、全部送ってから断られるので先に止める。"""
+    who = f"チャンネル{youtube.label(ch)}"
+    if state == "eligible":
+        raise Stop(f"{who}は、まだ 15 分を超える動画を上げられません。https://www.youtube.com/verify で電話番号を確認してから流し直してください")
+    if state == "disallowed":
+        raise Stop(f"{who}は、YouTube に 15 分を超える動画を止められています（電話番号の確認では外れません）。YouTube Studio で理由を確かめてください")
+    return [] if state == "allowed" else [f"{who}が 15 分を超える動画を上げられるかを、YouTube が答えませんでした"]
+
 
 def _p(say, label: str, text: str) -> None:
     say(f"  {label}: {text}")
@@ -838,8 +964,14 @@ def dup_check(log: list[dict], digest: str, cid: str | None, rule: str, again: b
 def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path | None = None,
          tags_arg: str | None = None, at: str | None = None, yes: bool = False, again: bool = False,
          aup2: Path | None = None, pack_name: str | None = None, channel: str | None = None, http=None,
-         now: dt.datetime | None = None, tz: dt.tzinfo | None = None, say=print) -> int:
+         now: dt.datetime | None = None, tz: dt.tzinfo | None = None, say=print, explain: bool = False,
+         thumbnail: Path | None = None) -> int:
     s, have_file = load_settings()
+    if mp4.is_file():
+        aup2 = aup2 or find_aup2(mp4)
+    explain = explain or has_scenes(aup2 or mp4.with_suffix(".aup2"))
+    if explain:
+        s = for_explain(s)
     if s["destination"] == "none":
         say("投稿の設定が「投稿しない」なので、投稿しません（変えるときは「setup して」の投稿の設定で）")
         return 0
@@ -850,8 +982,9 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
         raise Stop(f"動画のファイルがありません: {mp4}" + (f"。{gone}" if gone else "（export で mp4 に書き出してから流してください）"))
     if mp4.suffix.lower() != ".mp4":
         raise Stop(f"mp4 のファイルを渡してください: {mp4}")
-    aup2 = aup2 or (mp4.with_suffix(".aup2") if mp4.with_suffix(".aup2").is_file() else None)
-    target, target_src = target_channel(aup2, pack_name, channel, s["channel"])
+    if thumbnail and (bad := "サムネイルを渡せるのは横の解説動画だけです" if not explain else thumbnail_problem(thumbnail)):
+        raise Stop(bad)
+    target, target_src = explain_target(pack_name, channel, s["channel"]) if explain else target_channel(aup2, pack_name, channel, s["channel"])
     notes: list[str] = []
     log = read_log()
 
@@ -868,9 +1001,14 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
                    f"上限は {fmt_local(quota_reset(now), tz)} に戻ります", 5)
 
     info = probe(mp4)
+    seconds = (info or {}).get("duration")
     if info is None:
-        notes.append("ffprobe が無いので、縦長か・3 分以内か（ショートの条件）を確かめていません")
+        notes.append("ffprobe が無いので、" + ("横長か・15 分を超えるか" if explain else "縦長か・3 分以内か（ショートの条件）") + "を確かめていません")
         short_text = "確かめていない（ffprobe が無い）"
+    elif explain:
+        if bad := explain_problems(info):
+            raise Stop("投稿しません: " + " / ".join(bad))
+        short_text = f"{info['width']}x{info['height']}・{int(seconds // 60)} 分 {seconds % 60:.0f} 秒（横の解説動画）"
     else:
         bad = short_problems(info)
         if bad:
@@ -881,6 +1019,8 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
         title_src = "--title で指定"
     elif s["metadata"] == "manual" and not dry_run:
         raise Stop("投稿の設定が「手入力」なので、タイトル・説明・タグを利用者に尋ねて --title・--description-file・--tags で渡してください", 4)
+    elif explain:
+        raise Stop("横の解説動画のタイトルがありません。タイトルを決めて --title で渡してください", 4)
     else:
         title, title_src = recommended_title(aup2)
     title, n = check_title(title)
@@ -899,8 +1039,10 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
         if missing:
             raise Stop("説明のファイルに、配布元の規約が表記を求めるクレジットがありません: " + "、".join(missing)
                        + "。説明に書き足すか、--description-file を外して自動の説明（設定の頭とクレジット）にしてください")
+        if explain and (aup2 is None or not aup2.is_file()):
+            notes.append("動画の .aup2 が見つからないので、表記の要るクレジットが説明にあるかを確かめていません（--aup2 で渡せます）")
     else:
-        desc, n = build_description(s["description_head"], aup2)
+        desc, n = explain_description(s["description_head"], aup2, seconds) if explain else build_description(s["description_head"], aup2)
         notes += n
     base_tags = [t for t in re.split(r"[,、，]", tags_arg) if t.strip()] if tags_arg is not None else s["tags"]
     tags, n = build_tags(title, [t.strip().lstrip("#＃") for t in base_tags])
@@ -908,7 +1050,10 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
 
     clock = now.timestamp
     remote: list[str] = []
+    too_long = explain and seconds is not None and seconds > LONG_SEC
     if dry_run:
+        if too_long:
+            notes.append("15 分を超えるので、本番は投稿の前に、チャンネルが長い動画を上げられるか（電話番号の確認が済んでいるか）を YouTube に問い合わせます")
         cid = cid0
         try:
             st = youtube.auth_state()
@@ -933,6 +1078,8 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
         match = f"一致（YouTube に問い合わせた認証のチャンネル{youtube.label(ch)}）"
         if not early:
             notes += dup_check(log, digest, cid, for_channel(s, cid)["cross_post"], again, rebuilt)
+        if too_long:
+            notes += long_check(api.long_uploads(), ch)
         try:
             remote = api.scheduled()
         except youtube.AuthNeeded:
@@ -951,8 +1098,8 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
             notes.append(f"{fmt_local(publish_at, tz)} には別の動画が予約されています（指定どおりに重ねます）")
     elif at:
         notes.append(f"公開範囲が「{CHOICES['privacy'][s['privacy']]}」なので --at は使いません")
-    fmt = work_format(mp4.stem)
-    warns, n = same_format_check(log, cid, fmt, publish_at or (now if s["privacy"] == "public" else None), digest, tz, remote)
+    fmt = None if explain else work_format(mp4.stem)
+    warns, n = ([], []) if explain else same_format_check(log, cid, fmt, publish_at or (now if s["privacy"] == "public" else None), digest, tz, remote)
     notes += n
 
     body = request_body(title, desc, tags, s, publish_at)
@@ -960,7 +1107,10 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
     _p(say, "投稿先のチャンネル", f"{target}（{target_src}）")
     _p(say, "チャンネルの照合", match)
     _p(say, "ファイル", f"{mp4}（{mp4.stat().st_size / 1e6:.1f} MB、{short_text}）")
-    _p(say, "フォーマット", fmt or "不明（作業の記録に無い）")
+    if explain:
+        _p(say, "サムネイル", str(thumbnail) if thumbnail else "なし（YouTube が動画のコマから選ぶ）")
+    else:
+        _p(say, "フォーマット", fmt or "不明（作業の記録に無い）")
     _p(say, "タイトル", f"{title}（{title_src}）")
     say("  説明:")
     for line in (desc or "（なし）").splitlines() or [""]:
@@ -980,7 +1130,7 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
         _p(say, "publishAt", "なし")
     _p(say, "そのほか", f"カテゴリ {s['category_id']}・子ども向け {'はい' if s['made_for_kids'] else 'いいえ'}・"
                      f"登録者に通知 {'する' if s['notify_subscribers'] else 'しない'}")
-    _p(say, "投稿の設定", describe(s) + ("" if have_file else "（既定。setup で変えられる）"))
+    _p(say, "投稿の設定", (_describe({**s, "channel": "", "mp4_after_upload": "keep"}).replace("YouTube ショート", "YouTube の通常の動画", 1) if explain else _describe(s)) + ("" if have_file else "（既定。setup で変えられる）"))
     _p(say, "今日の投稿", f"{n_today} / {s['daily_upload_limit']} 本（米国太平洋時間 {quota_day(now)}）")
     for x in warns:
         say(f"  警告: {x}")
@@ -1003,14 +1153,25 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
     gstatus = got.get("status") or {}
     problem = lock_problem(body["status"], gstatus)
     rec = {"at": now.astimezone().isoformat(timespec="seconds"), "quota_day": quota_day(now), "video_id": vid,
-           "url": f"https://youtube.com/shorts/{vid}" if vid else None, "title": title, "file": str(mp4),
+           "url": (f"https://www.youtube.com/watch?v={vid}" if explain else f"https://youtube.com/shorts/{vid}") if vid else None, "title": title, "file": str(mp4),
            "channel_id": ch["channel_id"],
            "sha256": digest, "privacy": s["privacy"], "publish_at": body["status"].get("publishAt"),
            "result_privacy": gstatus.get("privacyStatus"), "result_publish_at": gstatus.get("publishAt"),
-           "locked": bool(problem), **video_record(mp4)}
+           "locked": bool(problem),
+           **({"name": (aup2 or mp4).stem, "kind": "explain", "trials": {"active": [], "applied": []}, "format": None} if explain
+              else video_record(mp4))}
     append_log(rec)
     say(f"投稿しました: {rec['url']}（YouTube Studio: https://studio.youtube.com/video/{vid}/edit）")
     say(f"  YouTube の応答: privacyStatus={gstatus.get('privacyStatus')}・publishAt={gstatus.get('publishAt') or 'なし'}")
+    thumb_failed = False
+    if thumbnail and vid:
+        try:
+            api.set_thumbnail(vid, thumbnail, THUMB_TYPES[thumbnail.suffix.lower()])
+            say(f"  サムネイルを付けました: {thumbnail}")
+        except RyousanError as e:
+            thumb_failed = True
+            say(f"気になる点: 動画は投稿しましたが、サムネイルを付けられませんでした（{e}）。上の YouTube Studio のページで付けてください"
+                "（サムネイルを付けるには、チャンネルの電話番号の確認 https://www.youtube.com/verify が要ります）")
     if problem:
         say(f"気になる点: {problem}")
         say("  未監査の API プロジェクトからのアップロードは、非公開に固定されることがあります。YouTube Studio で公開範囲を確かめ、"
@@ -1021,7 +1182,7 @@ def post(mp4: Path, *, dry_run: bool, title: str | None = None, desc_file: Path 
     if s["mp4_after_upload"] == "delete":
         from . import mp4_cleanup
         mp4_cleanup.after_post(mp4, http=http, clock=clock, say=say)
-    return 0
+    return 3 if thumb_failed else 0
 
 
 # --- 予約の時刻の変更（YMM4 版 P261〜P263） ---
@@ -1236,6 +1397,10 @@ def reschedule(video: str, at: str, *, dry_run: bool, channel: str | None = None
 
 # --- 入口 ---
 
+def _setting_line(k: str, v) -> str:
+    return f"  {k} = {json.dumps(v, ensure_ascii=False)}" + (f"（{CHOICES[k][v]}）" if k in CHOICES else "")
+
+
 def _cmd_settings(pairs: list[str], say=print) -> int:
     if pairs:
         s = set_settings(pairs)
@@ -1245,11 +1410,12 @@ def _cmd_settings(pairs: list[str], say=print) -> int:
         say(f"投稿の設定: {settings_path()}" + ("" if have else "（まだ無いので既定）"))
     say(f"  まとめ: {describe(s)}")
     for k in DEFAULTS:
-        if k in ("version", "channels"):
-            continue
-        v = s[k]
-        label = CHOICES[k][v] if k in CHOICES else v
-        say(f"  {k} = {json.dumps(v, ensure_ascii=False)}" + (f"（{label}）" if k in CHOICES else ""))
+        if k not in ("version", "channels", "explain"):
+            say(_setting_line(k, s[k]))
+    say("  横の解説動画（explain.<項目>。destination・privacy は、書いていなければ上の値）:")
+    es = for_explain(s)
+    for k in EXPLAIN_KEYS:
+        say("  " + _setting_line(k, es[k]) + ("" if k in s["explain"] else "（共通）" if k not in EXPLAIN_DEFAULTS else "（既定）"))
     rows = known_channels(s)
     undecided = [name for cid, name in rows if for_channel(s, cid)["cross_post"] == "ask"] if len(rows) > 1 else []
     if s["mp4_after_upload"] == "delete" and undecided:
@@ -1296,9 +1462,13 @@ def pack_targets() -> list[tuple[str, str | None]]:
 def upload_targets() -> list[tuple[str, str | None]]:
     """(どこで決めた投稿先か, チャンネル)。投稿の設定に channel があれば、どのパックの動画もそこに出すのでそれだけ。"""
     s, _ = load_settings()
+    es = for_explain(s)
+    own = [("横の解説動画（投稿の設定）", es["channel"])] if es["channel"] and es["destination"] != "none" else []
+    if s["destination"] == "none":
+        return own
     if s["channel"]:
-        return [("投稿の設定", s["channel"])]
-    return [(f"パック {name}", key) for name, key in pack_targets()]
+        return [("投稿の設定", s["channel"]), *own]
+    return [*((f"パック {name}", key) for name, key in pack_targets()), *own]
 
 
 def _say_packs(chs: list[dict], say) -> list[str]:
@@ -1375,7 +1545,7 @@ def _cmd_check(say=print) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="完成したショートを YouTube に投稿する")
+    ap = argparse.ArgumentParser(description="完成したショートと横の解説動画を YouTube に投稿する")
     sub = ap.add_subparsers(dest="cmd", required=True)
     po = sub.add_parser("post", help="投稿する（--dry-run で送る中身だけ出す）")
     po.add_argument("mp4")
@@ -1389,6 +1559,8 @@ def main(argv=None) -> int:
     po.add_argument("--aup2", help="クレジットを読む .aup2（無ければ mp4 と同じ名前の .aup2）")
     po.add_argument("--pack", help="投稿先のチャンネルを読む素材パックの名前（動画のパックから決まらないとき）")
     po.add_argument("--channel", help="投稿先のチャンネルの ID か URL（パックに書いていないとき）")
+    po.add_argument("--explain", action="store_true", help="横の解説動画として扱う（場面の時刻 <名前>.scenes.json が無いとき）")
+    po.add_argument("--thumbnail", help="サムネイルの画像（jpg・png。横の解説動画だけ）")
     se = sub.add_parser("settings", help="投稿の設定を見る・変える")
     se.add_argument("pairs", nargs="*", help="<項目>=<値>")
     au = sub.add_parser("auth", help="ブラウザで認証する")
@@ -1420,7 +1592,7 @@ def main(argv=None) -> int:
         return post(Path(a.mp4), dry_run=a.dry_run, title=a.title,
                     desc_file=Path(a.description_file) if a.description_file else None, tags_arg=a.tags, at=a.at,
                     yes=a.yes, again=a.again, aup2=Path(a.aup2) if a.aup2 else None, pack_name=a.pack,
-                    channel=a.channel)
+                    channel=a.channel, explain=a.explain, thumbnail=Path(a.thumbnail) if a.thumbnail else None)
     except youtube.AuthNeeded as e:
         print(f"認証が要ります: {e}", file=sys.stderr)
         return 2

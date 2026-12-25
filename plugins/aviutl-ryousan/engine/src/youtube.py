@@ -35,6 +35,7 @@ AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3/videos"
+THUMB_API = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 CLIENT_NAME = "client_secret.json"
 LEGACY_TOKEN_NAME = "token.json"  # 0.4.0 の 1 個だけの保存。読むときに tokens/ へ移す
 TOKENS_DIR = "tokens"
@@ -637,6 +638,15 @@ class Api:
         body = json.dumps({"id": video_id, "status": status}, ensure_ascii=False).encode("utf-8")
         return self._call("PUT", f"{API}/videos?{urllib.parse.urlencode({'part': 'status'})}", "予約の時刻の変更",
                           {"Content-Type": "application/json; charset=UTF-8"}, body).json()
+
+    def long_uploads(self) -> str | None:
+        """15 分を超える動画を上げられるか（allowed・eligible・disallowed・longUploadsUnspecified）。"""
+        items = self.get("channels", {"part": "status", "mine": "true"}, "長い動画を上げられるかの確認").get("items") or [{}]
+        return (items[0].get("status") or {}).get("longUploadsStatus")
+
+    def set_thumbnail(self, video_id: str, path: Path, mime: str) -> None:
+        self._call("POST", f"{THUMB_API}?{urllib.parse.urlencode({'videoId': video_id, 'uploadType': 'media'})}", "サムネイル",
+                   {"Content-Type": mime}, path.read_bytes())
 
     def insert(self, path: Path, body: dict, notify: bool, say=print) -> dict:
         size = path.stat().st_size
